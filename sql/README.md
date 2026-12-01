@@ -9,6 +9,11 @@
 | `06_music_source.sql` | `biz_music_source` 音源开关 / 优先级 / Cookie |
 | `07_music_user.sql` | `biz_music_user_like` 跨音源「我喜欢」（按 deviceId 归属，同时是推荐的口味来源） |
 | `08_music_cover.sql` | 云端曲库封面回填（`cover` 指向 `/profile/music/cover/0X.jpg`，图片由 `server/tools/fetch_cover.py` 抓取） |
+| `09_music_share.sql` | `biz_music_share` 歌单分享码（6 位短码，字符集去掉 `0/O/1/I/L`；`payload_json` 原样存客户端提交的曲目数组） |
+| `10_music_comment.sql` | `biz_music_comment` + `biz_music_comment_like`（按 `song_key` 归属，不是平台 `track_id`；点赞走唯一键 + `INSERT IGNORE`） |
+
+`09` / `10` 都是**可选导入**：表没建时 App 的分享码与评论入口会明确报
+「后端未记录」/「评论功能未就绪」，不影响播放、收藏与推荐。
 
 历史脚本（外卖点餐，已下线）：
 
@@ -16,6 +21,8 @@
 | --- | --- |
 | `01_takeout_schema.sql` | 四张业务表：`takeout_shop` / `takeout_dish` / `takeout_order` / `takeout_order_item` |
 | `02_takeout_data.sql` | 店铺与菜品的初始化数据 |
+| `03_takeout_p2_schema.sql` | P2 的 8 张表：店铺分类、菜品规格 / 选项、地址、订单状态日志、评价、收藏、热搜词。**开头会 `DROP TABLE`，重复执行清空业务数据** |
+| `04_takeout_p2_data.sql` | P2 初始化数据（规格组 / 选项 / 热搜词） |
 
 前置条件是先导入若依自带的表结构，脚本在 `server/RuoYi-Vue/sql/`：
 
