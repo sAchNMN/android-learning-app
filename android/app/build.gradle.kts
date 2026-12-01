@@ -139,7 +139,9 @@ android {
     signingConfigs {
         if (releaseStoreFile != null) {
             create("release") {
-                storeFile = file(releaseStoreFile)
+                // 相对 rootProject（android/）解析，local.properties 里写 keystore/xxx.jks 即可；
+                // 传绝对路径也成立。用 file() 会相对 app 模块，路径含义不同。
+                storeFile = rootProject.file(releaseStoreFile)
                 storePassword = signingValue("storePassword")
                 keyAlias = signingValue("keyAlias")
                 keyPassword = signingValue("keyPassword")
@@ -159,6 +161,10 @@ android {
     buildTypes {
         debug {
             buildConfigField("String", "BASE_URL", "\"$debugApiBaseUrl\"")
+            // 和 release 用同一把密钥签名。设备上装的是 release 签名包，debug 包若用默认
+            // debug 密钥，`adb install -r` 会直接报 INSTALL_FAILED_UPDATE_INCOMPATIBLE，
+            // 想验证就得先卸载 —— 登录态、本机收藏、自建歌单会一起没。debug 包不对外发。
+            signingConfig = signingConfigs.findByName("release")
         }
         release {
             // 上线前请用 -PapiBaseUrlRelease= 传入真实域名，必须是 https。
