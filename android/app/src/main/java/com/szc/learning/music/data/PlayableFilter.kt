@@ -9,7 +9,9 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -79,6 +81,86 @@ class PlayableFilter(
             for (slot in pending) output[slot.index] = resolved[slot.track.key]
         }
         output.filterNotNull()
+    }
+
+    /**
+     * 流式过滤：每验证出一批就回调，不等整批取完。
+     *
+     * [filter] 的语义是「全部验证完才返回」，四十首候选要等九秒以上；搜索页
+     * 用这个版本，验证到一首就上屏一首。
+     *
+     * **保序**：[onBatch] 只推进「从开头起连续验证完成」的前缀，所以列表按输入
+     * 顺序增长。不按完成顺序回调 —— 平台响应快慢不一样，那样子列表里同一首歌的
+     * 不同平台版本会来回插队，越看越乱。
+     *
+     * 返回值与 [filter] 一致（最终可播列表），调用方靠它判断「一首都没有」。
+     */
+    suspend fun filterStreaming(
+        tracks: List<MusicTrack>,
+        onBatch: suspend (List<MusicTrack>) -> Unit,
+    ): List<MusicTrack> = withContext(Dispatchers.IO) {
+        if (tracks.isEmpty()) return@withContext emptyList()
+
+        val slots = arrayOfNulls<MusicTrack>(tracks.size)
+        val done = BooleanArray(tracks.size)
+        val pending = ArrayList<Slot>()
+        tracks.forEachIndexed { index, track ->
+            when {
+                track.source != TrackSource.ONLINE || track.uri.isNotBlank() -> {
+                    // 不用请求的项先填槽：首屏第一批立刻可发
+                    slots[index] = track
+                    done[index] = true
+                }
+
+                DISABLED_SOURCES.contains(track.sourceKey) -> done[index] = true
+                else -> pending += Slot(index, track)
+            }
+        }
+
+        // 一把锁同时守槽位写入和前缀推进：写入和「能发多少」必须是一致的一份快照，
+        // 分开锁会出现两个协程各自推进一半、批次乱序。
+        val mutex = Mutex()
+        var emitted = 0
+
+        suspend fun markDone(index: Int, resolved: MusicTrack?) = mutex.withLock {
+            if (index >= 0) {
+                slots[index] = resolved
+                done[index] = true
+            }
+            var end = emitted
+            while (end < tracks.size && done[end]) end++
+            if (end == emitted) return@withLock
+            val batch = (emitted until end).mapNotNull { slots[it] }
+            emitted = end
+            if (batch.isNotEmpty()) onBatch(batch)
+        }
+
+        // 开头那些不用请求的项先发出去，别让用户等第一批网络结果
+        markDone(-1, null)
+
+        if (pending.isNotEmpty()) {
+            coroutineScope {
+                pending.groupBy { it.track.sourceKey }.map { (sourceKey, group) ->
+                    async {
+                        val distinct = group.distinctBy { it.track.key }
+                        if (router.canBatch(sourceKey)) {
+                            val batch = runBatch(distinct.map { it.track })
+                            distinct.forEach { slot ->
+                                val resolved = batch[slot.track.key]?.track
+                                put(slot.track.key, resolved)
+                                markDone(slot.index, resolved)
+                            }
+                        } else {
+                            distinct.map { slot ->
+                                async { markDone(slot.index, resolve(slot.track)) }
+                            }.awaitAll()
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+
+        slots.filterNotNull()
     }
 
     /**

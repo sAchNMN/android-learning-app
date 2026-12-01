@@ -116,7 +116,11 @@ class DownloadStore(context: Context) {
             val json = prefs.getString(KEY_ITEMS, null)
             if (json.isNullOrBlank()) null else gson.fromJson<List<OfflineTrack>>(json, type)
         }.getOrNull()
-        return stored?.toMutableList() ?: mutableListOf()
+        // 同 LocalPlaylistStore：旧包字段名不同，读出来 key/fileName 全空，
+        // 这种条目只会变成一条点不开的空白下载项
+        return stored?.filter { it.key.isNotBlank() && it.fileName.isNotBlank() }
+            ?.toMutableList()
+            ?: mutableListOf()
     }
 
     private fun persist() {

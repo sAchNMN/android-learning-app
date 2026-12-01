@@ -213,11 +213,17 @@ class MusicSession(
                         statCarryMs += delta
                         if (statCarryMs >= FLUSH_EVERY_MS) {
                             val wholeSeconds = statCarryMs / 1000
-                            listenStatsStore.addSeconds(wholeSeconds)
                             // 同一个时长写两处：一处累计（我的页），一处按天（周报）。
                             // 曲目信息跟着写，周报才不用回头去曲库里猜标题
-                            listenDiaryStore.add(track, wholeSeconds)
-                            _listenMinutes.value = listenStatsStore.minutes()
+                            //
+                            // 整段包 runCatching：collect 的 lambda 里抛出的异常会
+                            // **终止整个协程**，那样之后再也不记时长（安静地永久失效），
+                            // 比崩还难查。写盘失败最多丢这十秒。
+                            runCatching {
+                                listenStatsStore.addSeconds(wholeSeconds)
+                                listenDiaryStore.add(track, wholeSeconds)
+                                _listenMinutes.value = listenStatsStore.minutes()
+                            }
                             statCarryMs -= wholeSeconds * 1000
                         }
                     }

@@ -103,7 +103,13 @@ class LocalPlaylistStore(context: Context) {
             val json = prefs.getString(KEY_ITEMS, null)
             if (json.isNullOrBlank()) null else gson.fromJson<List<LocalPlaylist>>(json, type)
         }.getOrNull()
-        return stored?.toMutableList() ?: mutableListOf()
+        // 旧包（字段名被混淆过）写下的记录读出来 id 是空的、tracks 是 null。
+        // 这种残壳留在列表里只会显示一行空白，点进去再崩一次 —— 直接丢弃。
+        return stored
+            ?.filter { it.id.isNotBlank() }
+            ?.map { it.copy(tracks = it.tracks.orEmpty()) }
+            ?.toMutableList()
+            ?: mutableListOf()
     }
 
     private fun persist() {

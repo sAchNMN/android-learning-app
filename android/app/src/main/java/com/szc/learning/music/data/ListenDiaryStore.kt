@@ -37,6 +37,12 @@ class ListenDiaryStore(context: Context) {
      */
     @Synchronized
     fun add(track: MusicTrack?, seconds: Long) {
+        // 统计是旁路：旧档格式、混淆回归、脏 JSON……任何解析异常都不该冒到播放链路上。
+        // 少记十秒没人会发现，崩一次就没人再打开这个 App 了。
+        runCatching { addInternal(track, seconds) }
+    }
+
+    private fun addInternal(track: MusicTrack?, seconds: Long) {
         if (seconds <= 0) return
         val days = load()
         val today = dayFormat.format(Date())
@@ -56,7 +62,12 @@ class ListenDiaryStore(context: Context) {
 
     /** 最近 [days] 天（含今天）的周报。没有记录的日期补 0，图表才不会缺柱子。 */
     @Synchronized
-    fun recentReport(dayCount: Int = 7): WeekReport {
+    fun recentReport(dayCount: Int = 7): WeekReport =
+        runCatching { buildReport(dayCount) }
+            // 周报是「我的」页的一屏内容，读不出来就真空着，不能让页面崩
+            .getOrElse { WeekReport(0, emptyList(), 0, null, emptyList()) }
+
+    private fun buildReport(dayCount: Int): WeekReport {
         val all = load()
         val calendar = Calendar.getInstance()
         val dates = ArrayList<String>(dayCount)
