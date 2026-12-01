@@ -350,11 +350,18 @@ class PlaybackService : MediaSessionService() {
      */
     private fun persistSnapshot(withPosition: Boolean, immediate: Boolean = false) {
         val player = mediaSession?.player ?: return
-        if (player.mediaItemCount == 0) return
+        // 空队列也要落盘。以前这里是 `if (mediaItemCount == 0) return`，结果清空之后
+        // 磁盘上还留着上一批歌，服务重启 / 进程被杀后 restoreQueue 又把它们恢复回来 ——
+        // 用户看到的就是"清空了又自己长出来"。
+        val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
         pendingSnapshot = SnapshotRequest(
-            items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) },
-            index = player.currentMediaItemIndex,
-            positionMs = if (withPosition) player.currentPosition.coerceAtLeast(0L) else 0L,
+            items = items,
+            index = if (items.isEmpty()) 0 else player.currentMediaItemIndex,
+            positionMs = if (withPosition && items.isNotEmpty()) {
+                player.currentPosition.coerceAtLeast(0L)
+            } else {
+                0L
+            },
             version = playlistVersion,
         )
         if (immediate) writePendingSnapshot() else scheduleSnapshotWrite()

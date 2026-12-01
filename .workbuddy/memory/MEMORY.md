@@ -11,6 +11,9 @@
   由 `adoptQueueIfChanged()` 同步。只有切到**第 5 播放模式「歌曲推荐」**（`PlayMode.RECOMMEND`）
   且队列播到队尾（`hasNext==false`）才追加实时推荐；其余 4 态完全不推荐。
   历史上（11-18~11-24）是"刷歌流"，那段描述已作废。
+- 清空队列（2026-11-26 起）：**真的清到 0 首** —— `stop()` + `clearMediaItems()`，播放停止、
+  播放页落「已清空」空态；空快照也落盘，重启不会被恢复回来；队列空且快照为空时
+  `startFeed()` 不再走 `fallbackFeed()` 兜底（否则"清空"一重启就自动撤销）。
 - 播放模式现为 **5 态互斥**：顺序 → 列表循环 → 单曲循环 → 随机 → 歌曲推荐。
   第 5 态是 media3 两开关表达不了的第三态，靠 `PlayerUiState.recommendMode` 单独记；
   底层映射 REPEAT_MODE_OFF 才有明确队尾事件。`publish()` 整份重建 state 时必须把

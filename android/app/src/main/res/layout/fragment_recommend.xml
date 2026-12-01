@@ -94,45 +94,46 @@
             android:text="@string/recommend_offline"
             android:visibility="gone" />
 
-        <!-- 每日推荐卡 -->
-        <FrameLayout
+        <!--
+            每日推荐：这一行同时是下方列表的表头。
+            原来是 96dp 的纯色大卡，只印四个字 + 一个播放键，占掉首屏最贵的一块
+            却没说清里面有多少歌，点了播的还是列表第一首 —— 入口和列表完全重复。
+            现在压成一行：标题 + 句数 + 播放全部，列表紧跟着开始。
+        -->
+        <LinearLayout
             android:id="@+id/dailyCard"
             android:layout_width="match_parent"
-            android:layout_height="96dp"
+            android:layout_height="wrap_content"
             android:layout_marginStart="20dp"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="22dp"
             android:layout_marginEnd="20dp"
-            android:background="@drawable/bg_recommend_header"
-            android:clickable="true"
-            android:focusable="true">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/dailyTitle"
-                android:layout_width="match_parent"
+                style="@style/Text.Section"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:paddingStart="20dp"
-                android:paddingEnd="88dp"
-                android:text="@string/recommend_daily_tag"
-                android:textColor="@color/white"
-                android:textSize="22sp"
-                android:textStyle="bold" />
+                android:text="@string/recommend_daily_tag" />
 
-            <ImageButton
+            <TextView
+                android:id="@+id/dailyCount"
+                style="@style/Text.Caption"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp" />
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <TextView
                 android:id="@+id/dailyPlay"
-                android:layout_width="46dp"
-                android:layout_height="46dp"
-                android:layout_gravity="end|center_vertical"
-                android:layout_marginEnd="20dp"
-                android:background="@drawable/bg_play_circle"
-                android:contentDescription="@string/recommend_daily_play"
-                android:padding="13dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_play"
-                app:tint="?attr/auAccent" />
-        </FrameLayout>
+                style="@style/Widget.PillButton"
+                android:text="@string/local_play_all" />
+        </LinearLayout>
 
         <View
             android:layout_width="match_parent"

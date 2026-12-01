@@ -1,14 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 播放设置：定时关闭 + 倍速 + 音质三组。行由 NowPlayingMenuSheet 动态铺进容器，
-     不写死 10 个 id —— 选项以后增减只改一处列表。 -->
+<!--
+  播放设置：定时关闭 / 倍速 / 音质 / 操作四组。行由 NowPlayingMenuSheet 动态铺进容器，
+  不写死十几个 id —— 选项以后增减只改一处列表。
+
+  四组全展开约 18 行，比屏幕高。所以内容必须放在 NestedScrollView 里：
+  BottomSheetDialog 只会把根布局裁到屏幕高度，普通 LinearLayout 被裁掉的部分
+  既看不见也滑不到（音质最后两档和「操作」三行会永久消失）。NestedScrollView
+  被裁之后自己可以滚，四组都够得着。
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/playOptionsRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_dialog"
     android:orientation="vertical"
-    android:paddingTop="10dp"
-    android:paddingBottom="14dp">
+    android:paddingTop="10dp">
 
     <View
         android:layout_width="36dp"
@@ -16,69 +22,86 @@
         android:layout_gravity="center_horizontal"
         android:background="@drawable/bg_dialog_handle" />
 
-    <TextView
-        style="@style/Text.Caption"
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/playOptionsScroll"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:paddingStart="22dp"
-        android:paddingEnd="22dp"
-        android:text="@string/player_sleep_timer"
-        android:textColor="?attr/auInkSecondary" />
+        android:overScrollMode="never"
+        android:scrollbars="none">
 
-    <LinearLayout
-        android:id="@+id/optionsSleep"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="14dp">
 
-    <TextView
-        style="@style/Text.Caption"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:paddingStart="22dp"
-        android:paddingEnd="22dp"
-        android:text="@string/player_speed"
-        android:textColor="?attr/auInkSecondary" />
+            <TextView
+                android:id="@+id/captionSleep"
+                style="@style/Text.Caption"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:text="@string/player_sleep_timer"
+                android:textColor="?attr/auInkSecondary" />
 
-    <LinearLayout
-        android:id="@+id/optionsSpeed"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical" />
+            <LinearLayout
+                android:id="@+id/optionsSleep"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
 
-    <TextView
-        android:id="@+id/qualityCaption"
-        style="@style/Text.Caption"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:paddingStart="22dp"
-        android:paddingEnd="22dp"
-        android:text="@string/player_quality"
-        android:textColor="?attr/auInkSecondary" />
+            <TextView
+                android:id="@+id/captionSpeed"
+                style="@style/Text.Caption"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:text="@string/player_speed"
+                android:textColor="?attr/auInkSecondary" />
 
-    <LinearLayout
-        android:id="@+id/optionsQuality"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical" />
+            <LinearLayout
+                android:id="@+id/optionsSpeed"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
 
-    <TextView
-        style="@style/Text.Caption"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:paddingStart="22dp"
-        android:paddingEnd="22dp"
-        android:text="@string/player_actions"
-        android:textColor="?attr/auInkSecondary" />
+            <TextView
+                android:id="@+id/qualityCaption"
+                style="@style/Text.Caption"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:text="@string/player_quality"
+                android:textColor="?attr/auInkSecondary" />
 
-    <LinearLayout
-        android:id="@+id/optionsActions"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical" />
+            <LinearLayout
+                android:id="@+id/optionsQuality"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <TextView
+                android:id="@+id/captionActions"
+                style="@style/Text.Caption"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:text="@string/player_actions"
+                android:textColor="?attr/auInkSecondary" />
+
+            <LinearLayout
+                android:id="@+id/optionsActions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
 </LinearLayout>
-

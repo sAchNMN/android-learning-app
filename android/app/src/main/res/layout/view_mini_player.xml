@@ -30,7 +30,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="center_vertical"
         android:layout_marginStart="66dp"
-        android:layout_marginEnd="136dp"
+        android:layout_marginEnd="148dp"
         android:orientation="vertical">
 
         <TextView
@@ -54,39 +54,39 @@
 
     <ImageButton
         android:id="@+id/miniQueue"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
         android:layout_gravity="end|center_vertical"
-        android:layout_marginEnd="96dp"
+        android:layout_marginEnd="104dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/queue_title"
-        android:padding="8dp"
+        android:padding="9dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_queue"
         app:tint="?attr/auInkSecondary" />
 
     <ImageButton
         android:id="@+id/miniPlay"
-        android:layout_width="38dp"
-        android:layout_height="38dp"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
         android:layout_gravity="end|center_vertical"
-        android:layout_marginEnd="54dp"
+        android:layout_marginEnd="56dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/player_play"
-        android:padding="9dp"
+        android:padding="10dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_play"
         app:tint="?attr/auInk" />
 
     <ImageButton
         android:id="@+id/miniNext"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
         android:layout_gravity="end|center_vertical"
-        android:layout_marginEnd="12dp"
+        android:layout_marginEnd="8dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/player_next"
-        android:padding="8dp"
+        android:padding="9dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_next"
         app:tint="?attr/auInk" />

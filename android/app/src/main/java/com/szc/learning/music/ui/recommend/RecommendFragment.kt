@@ -140,7 +140,8 @@ class RecommendFragment : Fragment(R.layout.fragment_recommend) {
         binding.recommendSearch.setOnClickListener {
             startActivity(Intent(requireContext(), SearchActivity::class.java))
         }
-        binding.dailyCard.setOnClickListener { playFrom(0) }
+        // 「每日推荐」这一行是列表的表头：只有播放全部是可点的动作，
+        // 标题本身不承担点击 —— 表头点一下就开播是误导。
         binding.dailyPlay.setOnClickListener { playFrom(0) }
         installInsets()
 
@@ -366,6 +367,8 @@ class RecommendFragment : Fragment(R.layout.fragment_recommend) {
         trackAdapter.submitList(rows) {
             animateTrackList(delayMs = 160L + MainActivity.entranceDelayMs())
         }
+        // 表头只报一个数：这一批有多少首。具体是什么歌由下面的列表说
+        binding.dailyCount.text = context?.getString(R.string.playlist_tracks, rows.size).orEmpty()
 
         renderEmpty()
     }

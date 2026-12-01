@@ -226,8 +226,9 @@
 
 **方案**
 
-- 删除改区间：`clearQueue` = `removeMediaItems(playing + 1, count)` + `removeMediaItems(0, playing)`；
-  `removeUpcoming` 把命中的索引合并成连续区间，从后往前按区间删。
+- 删除改区间：`removeUpcoming` 把命中的索引合并成连续区间，从后往前按区间删；
+  `clearQueue` 已经是整条时间线一次 `clearMediaItems()`（2026-11-26 起「清空」真的清到 0 首，
+  不再保留当前曲）；
 - `syncQueue` 用 `HashSet<String>` 判断成员关系。
 - 快照：
   1. `onTimelineChanged` 只在 `TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED` 时落盘

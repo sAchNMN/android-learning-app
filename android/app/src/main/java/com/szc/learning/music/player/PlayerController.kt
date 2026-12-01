@@ -11,6 +11,7 @@ import androidx.media3.session.SessionToken
 import com.szc.learning.core.common.music.MusicTrack
 import com.szc.learning.core.common.music.TrackSource
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +45,13 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
      */
     private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
     private val pendingCommands = ArrayDeque<(MediaController) -> Unit>()
+
+    /** 位置轮询只允许一份：重连会再走一次连接回调，多份 ticker 会抢着写同一个进度。 */
+    private var tickerJob: Job? = null
+
+    /** 断线重连：已经试了几次、这一轮的等待协程。主线程访问，不加锁。 */
+    private var reconnectAttempt = 0
+    private var reconnectJob: Job? = null
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -100,27 +108,54 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
     }
 
     /**
+     * 断连回调。
+     *
+     * 只在 media3 判定连接真的没了时触发：播放服务被系统回收、进程被清理工具掐掉、
+     * binder 死亡。**回调之后这个 controller 就作废了**（media3 内部会 release 它），
+     * 所以这里只清引用、收状态、安排重连，不再对它下任何命令。
+     */
+    private val controllerListener = object : MediaController.Listener {
+        override fun onDisconnected(controller: MediaController) {
+            onControllerDisconnected(controller)
+        }
+    }
+
+    /**
      * 连接播放服务。由 `LearningApp` 在首个页面启动后调用；[whenConnected] 也会兜底调用。
      * 重复调用无副作用。
      */
     fun connect() {
         if (controllerFuture != null) return
+        reconnectJob?.cancel()
+        reconnectJob = null
         val future = MediaController.Builder(
             appContext,
             SessionToken(
                 appContext,
                 ComponentName(appContext, PlaybackService::class.java),
             ),
-        ).buildAsync()
+        )
+            .setListener(controllerListener)
+            .buildAsync()
         controllerFuture = future
         future.addListener(
             {
                 val connected = runCatching { future.get() }.getOrNull()
-                    ?: return@addListener
+                if (connected == null) {
+                    // 连不上（服务没起来 / 被系统拒绝）：必须把 future 清空。
+                    // 留着非空值的话，之后每次 connect() 都会在第一行 return，
+                    // 播放器就永久失联，只剩界面在原地动。
+                    controllerFuture = null
+                    MediaController.releaseFuture(future)
+                    scheduleReconnect()
+                    return@addListener
+                }
                 controller = connected
-                // 冷启动默认列表循环：顺序播放播完就停，容易被当成"播放器坏了"
-                connected.repeatMode = Player.REPEAT_MODE_ALL
                 connected.addListener(listener)
+                // 重连后把播放方式/倍速写回去：Service 重启等于一台全新的 ExoPlayer，
+                // 循环、随机、倍速全回到默认值，界面上的选择会和实际行为对不上
+                restoreSelectableState(connected)
+                reconnectAttempt = 0
                 publish(connected)
                 startPositionTicker()
                 // 连接期间积压的命令按原顺序补发
@@ -141,6 +176,65 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
         }
         connect()
         pendingCommands.addLast(command)
+    }
+
+    /**
+     * 断连后的收尾。
+     *
+     * 最关键的是把 [state] 收住：MediaController 断开后所有 getter 都只是读断开前的
+     * 缓存快照，`isPlaying` 会一直返回 true、`currentPosition` 也不再前进。不收这一帧，
+     * 界面就会永远停在最后一刻 —— 转圈的都是进度条，按钮却还是「暂停」。
+     */
+    private fun onControllerDisconnected(disconnected: MediaController) {
+        // 重连之后旧实例也可能回调一次，只认当前这一个
+        if (controller !== disconnected) return
+        controller = null
+        controllerFuture = null
+        // 断开前排队的命令是给旧连接点的播放/切歌，补发到新连接上等于用户没点过也突然响
+        pendingCommands.clear()
+        _state.value = _state.value.copy(isPlaying = false)
+        scheduleReconnect()
+    }
+
+    /**
+     * 退避重连。1s → 2s → 4s，连上或次数用完就停。
+     *
+     * 不无限重试：服务被系统连续拒绝（省电白名单、权限被收回）时反复拉起只会更耗电。
+     * 重试期间用户点任何播放控件都会走 [whenConnected] → [connect]，等于手动重连。
+     */
+    private fun scheduleReconnect() {
+        if (reconnectJob?.isActive == true) return
+        if (reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
+            // 彻底连不上了：排队的命令再留着也没意义，下次连上时补发等于"凭空开始播放"
+            pendingCommands.clear()
+            return
+        }
+        val waitMs = RECONNECT_BASE_MS shl reconnectAttempt
+        reconnectAttempt++
+        reconnectJob = scope.launch {
+            delay(waitMs)
+            reconnectJob = null
+            connect()
+        }
+    }
+
+    /**
+     * 把用户选过的播放方式、倍速写回连接。
+     *
+     * 顺序沿用 [applyMode] 的约定（先关随机再改循环）。倍速不动一起听的微调值：
+     * 同步期间 speed 字段记的是用户设定，不是当前实际速度。
+     */
+    private fun restoreSelectableState(player: Player) {
+        val known = _state.value
+        if (known.track == null) {
+            // 冷启动默认列表循环：顺序播放播完就停，容易被当成"播放器坏了"
+            player.repeatMode = Player.REPEAT_MODE_ALL
+            return
+        }
+        player.applyMode(known.repeatMode, shuffle = known.shuffle)
+        if (!syncSpeedActive && known.speed != player.playbackParameters.speed) {
+            player.setPlaybackSpeed(known.speed)
+        }
     }
 
     // ---------------------------------------------------------------- 播放控制
@@ -202,6 +296,59 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
     }
 
     fun next() = whenConnected { it.seekToNextMediaItem() }
+
+    /**
+     * 追加到队列末尾，不动正在播的那首、也不改变播放状态。
+     *
+     * 返回 false 表示这首已经在队列里 —— 重复点「加入播放列表」不该出现两行一样的歌，
+     * 也不能靠调用方去比对，跨进程读队列是异步的（这一帧读到的还是旧队列）。
+     */
+    fun appendToQueue(track: MusicTrack): Boolean {
+        if (_queue.value.any { it.key == track.key }) return false
+        // 复制现有列表：_queue 是 StateFlow 的旧值，直接 add 会改到同一份快照上
+        _queue.value = _queue.value + track
+        whenConnected { current ->
+            // 队列还是空的时候不能只 add：播放器没有当前项，加进去也不会被当成第一首。
+            // 这里只 setMediaItem 不 prepare —— 用户是「加入列表」不是「现在播放」，
+            // 真点播放时 toggle() 会自己补 prepare。
+            if (current.mediaItemCount == 0) {
+                current.setMediaItem(TrackMediaItem.toMediaItem(track))
+            } else {
+                current.addMediaItem(TrackMediaItem.toMediaItem(track))
+            }
+        }
+        return true
+    }
+
+    /**
+     * 插到当前曲**后面**并立刻播放，其余队列保持原顺序。
+     *
+     * 用户正在听自己的歌单，从搜索页点一首，预期是「这首放完接着听原来的」，
+     * 不是把歌单清掉。已经在队列里的就直接跳过去，不插重复项。
+     */
+    fun playInserted(track: MusicTrack): Boolean {
+        val list = _queue.value
+        val existing = list.indexOfFirst { it.key == track.key }
+        if (existing >= 0) {
+            whenConnected { current ->
+                current.seekToDefaultPosition(existing)
+                current.prepare()
+                current.play()
+            }
+            return true
+        }
+        if (list.isEmpty()) return false
+
+        val current = controller ?: return false
+        val playing = current.currentMediaItemIndex
+        val insertAt = if (playing in list.indices) playing + 1 else list.size
+        current.addMediaItem(insertAt, TrackMediaItem.toMediaItem(track))
+        current.seekToDefaultPosition(insertAt)
+        current.prepare()
+        current.play()
+        _queue.value = list.toMutableList().apply { add(insertAt, track) }
+        return true
+    }
 
     /**
      * 从「还没播到」的部分移除命中的曲目。已播过的和正在播的不动 ——
@@ -270,26 +417,27 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
     }
 
     /**
-     * 清空队列，只留正在播的那一首。
+     * 清空**整个**队列，连正在播的那首一起删掉，播放停止。
      *
-     * 不留空队列、也不附赠"停播"：用户的预期是"把后面的删掉，这首继续放"。
-     * 随机模式下"后面"没有确定含义，所以这里按时间线顺序删，语义统一成"只留当前"。
+     * 早期版本保留当前曲，理由是"删了它音乐会当场停"。但队列只剩一首时
+     * 清空按钮永远是灰的，用户没法把队列真的清干净 —— 语义上也不对，
+     * 「清空」就该是 0 首。现在按用户预期来：停播、时间线清空、
+     * 播放页落到空态，点新歌即重新起播。
      *
-     * 从后往前删：往前删会让当前索引一路前移，得边删边算。
-     * 一次删除一段（`removeMediaItems`），而不是逐条 `removeMediaItem`：
-     * 千首队列逐条删是 2000 次跨进程命令 + 2000 次整队序列化。
+     * 一次 `clearMediaItems` 而不是逐条删：千首队列逐条删是 2000 次跨进程命令。
      */
     fun clearQueue(): Int {
         val current = controller ?: return 0
         val count = current.mediaItemCount
-        if (count <= 1) return 0
-        val playing = current.currentMediaItemIndex
-        if (playing !in 0 until count) return 0
-        val kept = _queue.value.getOrNull(playing) ?: return 0
-        if (playing + 1 < count) current.removeMediaItems(playing + 1, count)
-        if (playing > 0) current.removeMediaItems(0, playing)
-        _queue.value = listOf(kept)
-        return count - 1
+        if (count == 0) return 0
+        // 先 stop 再清时间线：不清停止态的话，AudioFocus 和通知要等下一次
+        // 播放状态回调才释放，中间会留一个"停在半空"的播放器
+        current.stop()
+        current.clearMediaItems()
+        _queue.value = emptyList()
+        // 进度归零：否则空态下迷你播放器/进度条还挂着上一首的秒数
+        _position.value = 0L
+        return count
     }
 
     /**
@@ -531,7 +679,8 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
     // ---------------------------------------------------------------- 内部
 
     private fun startPositionTicker() {
-        scope.launch {
+        if (tickerJob?.isActive == true) return
+        tickerJob = scope.launch {
             while (isActive) {
                 clearElapsedSleepTimer()
                 val current = controller
@@ -638,6 +787,12 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
 
         const val RESTART_THRESHOLD_MS = 3_000L
         const val POSITION_INTERVAL_PLAYING_MS = 350L
+
+        /** 断线重连的首次等待，之后每失败一次翻倍（1s / 2s / 4s）。 */
+        const val RECONNECT_BASE_MS = 1_000L
+
+        /** 最多试 3 次：服务被系统连续拒绝时，无限重试只会更耗电。 */
+        const val MAX_RECONNECT_ATTEMPTS = 3
 
         /** AB 区间最短 2 秒：比 ticker 的 350ms 粒度大一个量级，否则一设完就立刻触发回跳。 */
         const val MIN_LOOP_MS = 2_000L

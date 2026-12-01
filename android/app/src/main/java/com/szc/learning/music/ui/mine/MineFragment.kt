@@ -1,6 +1,5 @@
 package com.szc.learning.music.ui.mine
 
-import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
@@ -30,7 +29,6 @@ import com.szc.learning.music.ui.OnlinePlayEvent
 import com.szc.learning.music.ui.account.AccountActivity
 import com.szc.learning.music.ui.account.openSourcePlaylist
 import com.szc.learning.music.ui.account.toPlaylistCard
-import com.szc.learning.music.ui.common.CoverArt
 import com.szc.learning.music.ui.common.bindArt
 import com.szc.learning.music.ui.common.showListenStats
 import com.szc.learning.music.ui.common.sourceLabel
@@ -122,10 +120,6 @@ class MineFragment : Fragment(R.layout.fragment_mine) {
             adapter = playlistAdapter
             setHasFixedSize(true)
         }
-
-        binding.mineFavoritesCover.setImageDrawable(
-            BitmapDrawable(resources, CoverArt.of("aurora:favorites", 200)),
-        )
 
         binding.mineTheme.setOnClickListener {
             (activity as? MainActivity)?.let { ThemeDialog.show(it) }

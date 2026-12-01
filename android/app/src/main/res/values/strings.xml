@@ -17,10 +17,9 @@
 
     <!-- ================= 推荐 ================= -->
     <string name="recommend_title">推荐</string>
-    <string name="recommend_offline">离线</string>
+    <string name="recommend_offline">离线 · 显示上次的推荐</string>
     <string name="recommend_refresh">换一批</string>
     <string name="recommend_daily_tag">每日推荐</string>
-    <string name="recommend_daily_play">播放每日推荐</string>
     <string name="recommend_like">喜欢</string>
     <string name="recommend_empty">暂时没拿到推荐</string>
     <string name="recommend_playlists">推荐歌单</string>
@@ -66,12 +65,19 @@
     <string name="mine_entry_stats">听歌统计</string>
     <string name="mine_favorites_card">我喜欢的音乐</string>
     <string name="mine_recent_card">最近播放</string>
+    <!-- 「我的」页里那条来自登录账号的横轨。和宫格里的「我的歌单」（自建歌单）不是一回事，
+         所以不能同名，否则两处点进去是两个页面。 -->
+    <string name="mine_account_playlists">账号歌单</string>
     <string name="mine_empty_favorites">还没有收藏，去听几首吧</string>
 
     <!-- ================= 搜索 ================= -->
     <string name="search_hint">搜索</string>
     <string name="search_empty">没有找到相关歌曲</string>
     <string name="search_no_playable">找到的歌曲暂时都无法播放</string>
+    <string name="search_add_to_queue">加入播放列表</string>
+    <string name="search_added_to_queue">已加入播放列表</string>
+    <string name="search_already_in_queue">已经在播放列表里了</string>
+    <string name="search_add_failed">加入失败，换不到播放地址</string>
 
     <!-- ================= 播放器 ================= -->
     <string name="player_play">播放</string>
@@ -99,11 +105,13 @@
     <string name="player_collapse">收起</string>
     <string name="player_feed_loading">正在为你选歌…</string>
     <string name="player_feed_ended">暂时拿不到新歌，看看网络或音源设置</string>
+    <string name="player_queue_cleared">播放队列已清空，去推荐或本地挑一首</string>
     <string name="queue_title">播放队列</string>
     <string name="queue_count">%1$d 首</string>
     <string name="queue_clear">清空</string>
     <string name="queue_drag">拖动排序</string>
-    <string name="queue_clear_confirm">清空队列？正在播放的这首会保留</string>
+    <string name="queue_clear_confirm">清空整个播放队列？正在播放的歌曲会停止</string>
+    <string name="queue_cleared">播放队列已清空</string>
 
     <!-- ================= 歌曲评论 ================= -->
     <string name="comment_title">评论</string>
@@ -129,7 +137,7 @@
     <string name="share_empty">这个列表里没有可分享的曲目</string>
     <string name="share_failed">分享失败：%1$s</string>
     <string name="share_dialog_title">歌单分享码</string>
-    <string name="share_dialog_message">共 %1$d 首，有效期至 %2$s。\n让对方在「我的 → 导入分享码」里输入这串码即可。</string>
+    <string name="share_dialog_message">共 %1$d 首，有效期至 %2$s</string>
     <string name="share_copy">复制码</string>
     <string name="share_copied">分享码已复制</string>
     <string name="mine_entry_import_share">导入分享码</string>
@@ -236,8 +244,8 @@
     <string name="account_recent">最近常听</string>
     <string name="account_recent_all">常听排行（全部时间）</string>
     <string name="account_empty_playlists">这个账号还没有歌单</string>
-    <string name="account_no_profile">这个平台没有公开的账号资料接口，这里只能读到登录标识。登录它的作用是提高会员曲目的取址成功率。</string>
-    <string name="account_partial_profile">昵称和头像来自登录 Cookie，本地解析，不发请求。平台没有公开的听歌数据接口，等级和歌单读不到。登录的作用是提高会员曲目的取址成功率。</string>
+    <string name="account_no_profile">这个平台没有公开的账号资料，只能读到登录标识。</string>
+    <string name="account_partial_profile">平台没有公开的听歌数据，等级和歌单读不到。</string>
     <string name="account_cached_at">数据更新于 %1$s</string>
 
     <string name="search_section_online">在线</string>
@@ -276,7 +284,7 @@
     <string name="quality_vip_only">需会员</string>
     <string name="quality_applied">音质设为 %1$s，下一首生效</string>
     <string name="quality_no_cookie">未登录音源，多数曲目只能到标准音质</string>
-    <string name="quality_caption_guest">播放音质 · 未登录，多数曲目只有标准</string>
+    <string name="quality_caption_guest">未登录，多数曲目只有标准音质</string>
     <string name="quality_fallback">当前账号没有「%1$s」权限，已回退「%2$s」</string>
     <string name="quality_trial">会员专享曲目，只拿到试听片段</string>
     <string name="quality_actual">实际 %1$s</string>
@@ -286,7 +294,7 @@
     <string name="download_title">离线下载</string>
     <string name="download_favorites">下载收藏</string>
     <string name="download_delete">删除</string>
-    <string name="download_empty">还没有离线歌曲\n点右上角把收藏的歌下载下来，没网也能听</string>
+    <string name="download_empty">还没有离线歌曲</string>
     <string name="download_summary">%1$d 首 · 共 %2$s</string>
     <string name="download_summary_empty">还没有离线歌曲</string>
     <string name="download_deleted">已删除</string>
@@ -301,7 +309,7 @@
     <string name="mine_entry_playlists">我的歌单</string>
     <string name="local_playlist_title">我的歌单</string>
     <string name="local_playlist_create">新建</string>
-    <string name="local_playlist_empty">还没有歌单\n点右上角新建一个，把喜欢的歌攒起来</string>
+    <string name="local_playlist_empty">还没有歌单</string>
     <string name="local_playlist_new_hint">给歌单起个名字</string>
     <string name="local_playlist_rename">重命名</string>
     <string name="local_playlist_delete">删除歌单</string>
@@ -350,7 +358,6 @@
     <!-- 一起听 -->
     <string name="mine_entry_together">一起听</string>
     <string name="room_title">一起听</string>
-    <string name="room_subtitle">同屋的人一起听同一首歌</string>
     <string name="room_create">创建房间</string>
     <string name="room_join">加入</string>
     <string name="room_code_hint">输入 6 位房间码</string>
@@ -377,7 +384,7 @@
     <string name="rank_subtitle_empty">近 24 小时 · 还没有播放记录</string>
     <string name="rank_subtitle_rising">近 24 小时与前一个 24 小时的差值</string>
     <string name="rank_empty_title">榜单还是空的</string>
-    <string name="rank_empty_hint">播几首歌，这里就有排名了。\n同一首歌曲听完算 3 分、红心 5 分、跳过 −2 分。</string>
+    <string name="rank_empty_hint">播几首歌，这里就有排名了。</string>
     <string name="rank_unavailable">榜单暂时查不了</string>
     <string name="rank_score">热度 %1$d</string>
     <!-- 用正负号而不是箭头：12sp 下 ↑ / ↓ 和数字 1 太像，飙升榜会读成「14」 -->

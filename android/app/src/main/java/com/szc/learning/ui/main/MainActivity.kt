@@ -302,8 +302,13 @@ class MainActivity : AppCompatActivity() {
                         fractionOf(viewModel.position.value, state.durationMs),
                     )
                     hasTrack = state.track != null
-                    if (isPlayerTab()) {
-                        binding.tabBar.player.visibility = android.view.View.GONE
+                    // 显隐跟着「有没有歌」走，不能只在切 tab 时判一次。
+                    // 冷启动时 applyChrome 拿到的 hasTrack 还是 false（控制器还没连上），
+                    // 之后状态到了、歌也在播，却没人把这条放回来 —— 表现就是底部少了迷你条。
+                    binding.tabBar.player.visibility = if (isPlayerTab() || !hasTrack) {
+                        android.view.View.GONE
+                    } else {
+                        android.view.View.VISIBLE
                     }
                 }
             }

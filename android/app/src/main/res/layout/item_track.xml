@@ -69,4 +69,19 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="12dp" />
+
+    <!-- 行尾「加入队列」：只有搜索页传了回调才显示，其余列表保持原来的干净行 -->
+    <ImageButton
+        android:id="@+id/trackAdd"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="4dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/search_add_to_queue"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_plus"
+        android:visibility="gone"
+        app:tint="?attr/auInkSecondary"
+        tools:visibility="visible" />
 </LinearLayout>

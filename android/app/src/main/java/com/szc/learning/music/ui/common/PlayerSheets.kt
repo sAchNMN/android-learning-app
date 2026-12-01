@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.szc.learning.R
+import com.szc.learning.core.common.HudToast
 import com.szc.learning.databinding.DialogQueueBinding
 import com.szc.learning.music.ui.MusicViewModel
 import kotlinx.coroutines.Job
@@ -22,13 +23,12 @@ import kotlin.math.abs
 /**
  * 播放队列弹层：全屏播放页、播放 tab、迷你播放器共用同一份。
  *
- * 可编辑：长按整行拖动排序，左滑移除，右上角清空（保留正在播的那首）。
+ * 可编辑：长按整行拖动排序，左滑移除，右上角清空（清空整个队列，含正在播的那首）。
  * 队列和播放页的 ViewPager 是同一批歌，所以每次改动都走 ViewModel ——
  * 它同时改播放器时间线和 feed，页面那边才不会翻出错位的页。
  *
- * 正在播的那首不允许移除：删掉它，音乐要么当场停，要么跳到下一首，
- * 而播放页此刻还拿着旧曲目算位置，会从第一首重新起播。留着最省事，
- * 「清空」也遵守同一条规则。
+ * 单行不允许移除正在播的那首：删掉它，播放页此刻还拿着旧曲目算位置，
+ * 会从第一首重新起播。要停要清就用「清空」，那条路径会把整条时间线一起收掉。
  */
 fun showQueueSheet(activity: FragmentActivity, viewModel: MusicViewModel) {
     val dialog = BottomSheetDialog(activity)
@@ -37,8 +37,8 @@ fun showQueueSheet(activity: FragmentActivity, viewModel: MusicViewModel) {
 
     fun renderCount(count: Int) {
         sheet.queueCount.text = activity.getString(R.string.queue_count, count)
-        // 只剩一首时清空没有意义，按钮置灰而不是让用户点了没反应
-        val clearable = count > 1
+        // 空队列没什么可清的，按钮置灰而不是让用户点了没反应
+        val clearable = count > 0
         sheet.queueClear.isEnabled = clearable
         sheet.queueClear.alpha = if (clearable) 1f else DISABLED_ALPHA
     }
@@ -64,13 +64,18 @@ fun showQueueSheet(activity: FragmentActivity, viewModel: MusicViewModel) {
         .attachToRecyclerView(sheet.queueList)
 
     sheet.queueClear.setOnClickListener {
-        if (adapter.itemCount <= 1) return@setOnClickListener
+        if (adapter.itemCount <= 0) return@setOnClickListener
         MaterialAlertDialogBuilder(activity)
             .setMessage(R.string.queue_clear_confirm)
             .setNegativeButton(R.string.action_cancel, null)
             .setPositiveButton(R.string.queue_clear) { _, _ ->
-                viewModel.clearQueue()
-                adapter.submit(viewModel.queue.value)
+                val removed = viewModel.clearQueue()
+                // 清完直接关掉面板：0 首的列表没有信息量，关掉才是"做完了"的信号。
+                // 提示必须在 dismiss 之后弹 —— HudToast 挂在 Activity 上，会被面板盖住
+                dialog.dismiss()
+                if (removed > 0) {
+                    HudToast.show(activity, activity.getString(R.string.queue_cleared))
+                }
             }
             .show()
     }

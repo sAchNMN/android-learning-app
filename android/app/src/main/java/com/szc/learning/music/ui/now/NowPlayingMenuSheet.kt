@@ -18,11 +18,11 @@ import com.szc.learning.ui.theme.themeColor
 import kotlin.math.abs
 
 /**
- * 播放设置弹层：定时关闭 + 倍速。
+ * 播放设置弹层：定时关闭 + 倍速 + 音质 + 动作项（保存到歌单 / 歌词校准 / AB 循环）。
  *
- * 为什么单独放成弹层，而不是往底部控制条再塞两个按钮：播放页底部已经有
- * 收藏 / 上一首 / 播放 / 下一首 / 播放方式五个控件，再塞就挤成一排图标了。
- * 这两项都是低频设置，收进「更多」里是对的层次。
+ * 播放页和沉浸式播放页共用这一个入口，一次看全四组。
+ * 曾经按组拆过快捷图标（定时 / 倍速 / 音质各一个），结果是同一个弹层有了四个入口、
+ * 操作行被挤到 44dp 宽，用户还得靠图标形态去猜哪一个是音质 —— 已收回。
  *
  * 样式跟随队列弹层（[com.szc.learning.music.ui.common.showQueueSheet]）：
  * 同一个 `bg_dialog`、同一根拖拽把手、同一套行高。
@@ -46,7 +46,20 @@ class NowPlayingMenuSheet(
         bindQualityOptions(binding, dialog)
         bindActions(binding.optionsActions, dialog)
 
+        // 内容比屏幕高，必须给滚动区一个确定的封顶高度。
+        // 只靠 XML 里的 wrap_content 不行：BottomSheetDialog 会把内容量到自然高度再整体
+        // 摆到底部，超出屏幕的部分直接被裁掉、拖也拖不上来（音质后两档和「操作」三行
+        // 就是这么消失的）。定死高度后 NestedScrollView 才真的滚得起来。
+        // 上限按「屏幕高度 − 状态栏/顶部留白」算，保证面板整块落在屏内。
+        val screenHeight = activity.resources.displayMetrics.heightPixels
+        val reserved = (SHEET_TOP_RESERVED_DP * activity.resources.displayMetrics.density).toInt()
+        val maxScroll = (screenHeight - reserved).coerceAtLeast(screenHeight / 2)
+        binding.playOptionsScroll.layoutParams =
+            binding.playOptionsScroll.layoutParams.apply { height = maxScroll }
+
         dialog.show()
+        dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
     }
 
     /**
@@ -297,5 +310,8 @@ class NowPlayingMenuSheet(
 
         /** 校准步长。0.5 秒够细，又不会让人点几十下才挪一秒。 */
         const val OFFSET_STEP_MS = 500L
+
+        /** 滚动区上方给状态栏和留白预留的高度（dp）。 */
+        const val SHEET_TOP_RESERVED_DP = 132f
     }
 }

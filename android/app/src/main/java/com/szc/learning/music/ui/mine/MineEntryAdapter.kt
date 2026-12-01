@@ -50,8 +50,14 @@ class MineEntryAdapter(
         const val KEY_DOWNLOADS = "downloads"
         const val KEY_PLAYLISTS = "playlists"
 
-        /** 宫格列数。入口多于这个数就换行，别让图标被挤窄。 */
-        const val GRID_SPAN = 4
+        /**
+         * 宫格列数。
+         *
+         * 取 3 而不是 4：入口正好 6 个，3 列是两行齐平的满格；
+         * 4 列会在第二行只落 2 个，右边空两格，看起来像少画了一块。
+         * 以后入口增到 9 个也不用改这个值。
+         */
+        const val GRID_SPAN = 3
 
         /** 只放别处进不去的入口：本地/播放器在底栏，关于在标题栏，喜欢/最近在页面里。 */
         fun defaults(): List<MineEntry> = listOf(

@@ -6,7 +6,11 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.TextView
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -17,6 +21,8 @@ import com.szc.learning.core.common.toast
 import com.szc.learning.databinding.ActivityRoomBinding
 import com.szc.learning.music.data.room.SyncMode
 import com.szc.learning.music.data.room.TogetherUiState
+import com.szc.learning.ui.theme.ThemeManager
+import com.szc.learning.ui.theme.clearWindowBackground
 import kotlinx.coroutines.launch
 
 /**
@@ -38,9 +44,28 @@ class RoomActivity : AppCompatActivity() {
     private val myDeviceId get() = (application as LearningApp).container.deviceIdStore.id
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 主题要在 super 之前套上：晚一步，窗口会先按清单里的默认主题创建
+        ThemeManager.applyPalette(this)
         super.onCreate(savedInstanceState)
+        // 放在 super 之后：AppCompat 这时才把亮暗写进 resources，
+        // enableEdgeToEdge 读到的才是最终模式，状态栏图标不会反色
+        enableEdgeToEdge()
         binding = ActivityRoomBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        clearWindowBackground()
+
+        // 导航栏保持透明：不要系统给手势条下面加那层白色蒙版
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+        }
+
+        // 内容铺到系统栏下面，但上下留出安全区，
+        // 否则返回按钮和标题会压进状态栏，点击也落在系统栏的触摸区里
+        ViewCompat.setOnApplyWindowInsetsListener(binding.roomRoot) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.updatePadding(top = bars.top, bottom = bars.bottom)
+            insets
+        }
 
         binding.roomBack.setOnClickListener { finish() }
         binding.roomCreateButton.setOnClickListener { connect(create = true) }

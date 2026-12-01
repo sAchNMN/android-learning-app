@@ -1,5 +1,7 @@
 package com.szc.learning.music.ui.widget
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -298,25 +300,107 @@ class LyricView @JvmOverloads constructor(
         }
         val child = manager.findViewByPosition(index)
         if (child == null) {
-            // 目标行不在屏幕上（离得很远）：慢慢滚没有意义，直接就位
-            manager.scrollToPositionWithOffset(index, 0)
+            // 目标行还在屏幕外（用户拖得比较远）：不能直接就位，那样是「闪」过去的；
+            // 按估算的距离平滑滚过去，途中目标行一进屏幕就切成精确对准。
+            smoothScrollToOffscreenLine(manager, index, MAX_FAR_ROUNDS)
             return
         }
         animateScrollBy(child.top - paddingTop)
     }
 
     /**
-     * 自己驱动的滚动：先快后慢的减速曲线（近似 cubic-bezier(.22,1,.36,1)），
-     * 时长随距离略增。比 LinearSmoothScroller 的匀速推进更像「歌词被轻轻托到位」，
-     * 并且新目标来时能从当前位置无缝接上，不会被取消成一次顿挫。
+     * 屏幕外的目标行分几段滚到中线。
+     *
+     * 每段沿用 [animateScrollBy] 的减速曲线，距离按可见行的实测行高估算；估算偏短
+     * （有的歌词折了行）就再来一段，估算准确时目标行走到半路就会被 [onFrame] 接住，
+     * 改成按真实像素对准剩余距离。只有彻底滚不动时才退回直接定位。
      */
-    private fun animateScrollBy(distance: Int) {
+    private fun smoothScrollToOffscreenLine(
+        manager: LinearLayoutManager,
+        index: Int,
+        rounds: Int,
+    ) {
+        val distance = estimateScrollDistance(manager, index)
+        if (distance == 0 || rounds <= 0) {
+            manager.scrollToPositionWithOffset(index, 0)
+            return
+        }
+        animateScrollBy(
+            distance = distance,
+            rowsCap = FAR_SCROLL_ROWS_CAP,
+            onFrame = frame@{
+                val child = manager.findViewByPosition(index) ?: return@frame false
+                // 目标行进入视野了：按它现在的真实偏移，把剩下的距离接着滚完
+                animateScrollBy(child.top - paddingTop)
+                true
+            },
+            onFinished = { smoothScrollToOffscreenLine(manager, index, rounds - 1) },
+        )
+    }
+
+    /**
+     * 估算把 [index] 顶到中线需要滚多少像素。只用来决定「先滚多远」，
+     * 所以按可见行的实测行高推算即可，偏差由下一段或精确对准补上。
+     */
+    private fun estimateScrollDistance(manager: LinearLayoutManager, index: Int): Int {
+        val first = manager.findFirstVisibleItemPosition()
+        val last = manager.findLastVisibleItemPosition()
+        if (first == RecyclerView.NO_POSITION || last == RecyclerView.NO_POSITION) return 0
+
+        val idleHeight = idleLineHeight()
+        fun heightOf(position: Int) =
+            if (position == activeIndex) (idleHeight * ACTIVE_LINE_HEIGHT_RATE).toInt() else idleHeight
+
+        return if (index > last) {
+            val anchor = manager.findViewByPosition(last) ?: return 0
+            var distance = anchor.top + anchor.height - paddingTop
+            for (position in last + 1 until index) distance += heightOf(position)
+            distance
+        } else {
+            val anchor = manager.findViewByPosition(first) ?: return 0
+            var distance = anchor.top - paddingTop
+            for (position in index until first) distance -= heightOf(position)
+            distance
+        }
+    }
+
+    /** 拿一个可见的普通行量行高；全是当前行时退回估算值。 */
+    private fun idleLineHeight(): Int {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child.height <= 0) continue
+            val position = getChildAdapterPosition(child)
+            if (position == RecyclerView.NO_POSITION || position == activeIndex) continue
+            return child.height
+        }
+        return context.dp(LINE_HEIGHT_DP).toInt().coerceAtLeast(1)
+    }
+
+    /**
+     * 自己驱动的滚动：先快后慢的减速曲线（近似 cubic-bezier(.22,1,.36,1)），
+     * 时长随距离略增，最多按 [rowsCap] 行计时。比 LinearSmoothScroller 的匀速推进
+     * 更像「歌词被轻轻托到位」，并且新目标来时能从当前位置无缝接上，不会被取消成一次顿挫。
+     *
+     * @param onFrame 每帧滚动后回调；返回 true 表示调用方已经接手（比如目标行刚进屏幕，
+     *   改按真实偏移对准），这段动画就此停下。
+     * @param onFinished 整段距离完整走完时回调；被取消或中途被 [onFrame] 接手都不会触发。
+     */
+    private fun animateScrollBy(
+        distance: Int,
+        rowsCap: Float = SCROLL_ROWS_CAP,
+        onFrame: (() -> Boolean)? = null,
+        onFinished: (() -> Unit)? = null,
+    ) {
         cancelScrollAnimation()
-        if (distance == 0) return
+        if (distance == 0) {
+            onFinished?.invoke()
+            return
+        }
         val unit = context.dp(LINE_HEIGHT_DP)
-        val rows = (abs(distance) / unit).coerceAtMost(3f)
+        val rows = (abs(distance) / unit).coerceAtMost(rowsCap)
         var applied = 0
-        scrollAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+        var cancelled = false
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = (SCROLL_BASE_MS + rows * SCROLL_PER_ROW_MS).toLong()
             interpolator = scrollInterpolator
             addUpdateListener {
@@ -326,9 +410,23 @@ class LyricView @JvmOverloads constructor(
                     applied = target
                     scrollBy(0, step)
                 }
+                if (onFrame?.invoke() == true) cancel()
             }
-            start()
+            addListener(
+                object : AnimatorListenerAdapter() {
+                    override fun onAnimationCancel(animation: Animator) {
+                        cancelled = true
+                    }
+
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (scrollAnimator === animation) scrollAnimator = null
+                        if (!cancelled) onFinished?.invoke()
+                    }
+                },
+            )
         }
+        scrollAnimator = animator
+        animator.start()
     }
 
     private fun cancelScrollAnimation() {
@@ -597,6 +695,14 @@ class LyricView @JvmOverloads constructor(
 
         const val SCROLL_BASE_MS = 340f
         const val SCROLL_PER_ROW_MS = 90f
+        /** 近距离跟随时，动画时长最多按这么多行计。 */
+        const val SCROLL_ROWS_CAP = 3f
+        /** 屏幕外归位时，单段动画最多按这么多行计时，太长的距离滚起来会拖沓。 */
+        const val FAR_SCROLL_ROWS_CAP = 6f
+        /** 屏幕外归位最多分几段滚完；再多就直接定位兜底。 */
+        const val MAX_FAR_ROUNDS = 3
+        /** 当前行 17sp、普通行 13sp，粗估当前行行高时按这个比例。 */
+        const val ACTIVE_LINE_HEIGHT_RATE = 1.3f
         /** 播放行在中线附近之外也保底这么亮，避免跳转过渡期高亮忽然消失。 */
         const val ACTIVE_MIN_ALPHA = 0.92f
         const val ALPHA_EPSILON = 0.004f

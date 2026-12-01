@@ -192,7 +192,7 @@
                 style="@style/Text.Section"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/account_playlists" />
+                android:text="@string/mine_account_playlists" />
 
             <ImageView
                 android:layout_width="16dp"
@@ -231,13 +231,22 @@
             android:orientation="horizontal"
             android:padding="14dp">
 
-            <com.google.android.material.imageview.ShapeableImageView
-                android:id="@+id/mineFavoritesCover"
+            <!-- 封面位置放一颗红心：原来铺的是按 key 哈希出来的渐变方块，
+                 每次冷启动颜色都一样却什么也不代表，看起来像加载失败的占位图。 -->
+            <FrameLayout
                 android:layout_width="52dp"
                 android:layout_height="52dp"
-                android:contentDescription="@null"
-                android:scaleType="centerCrop"
-                app:shapeAppearanceOverlay="@style/Shape.Cover.Row" />
+                android:background="@drawable/bg_mine_entry_circle">
+
+                <ImageView
+                    android:id="@+id/mineFavoritesIcon"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_heart_filled"
+                    app:tint="?attr/auLike" />
+            </FrameLayout>
 
             <TextView
                 style="@style/Text.RowTitle"

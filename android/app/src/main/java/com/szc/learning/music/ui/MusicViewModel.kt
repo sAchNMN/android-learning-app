@@ -418,6 +418,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val _feedEnded = MutableStateFlow(false)
     val feedEnded: StateFlow<Boolean> = _feedEnded.asStateFlow()
 
+    /**
+     * 用户主动清空过队列。
+     *
+     * 清空之后 [startFeed] 不能再用兜底曲库把歌填回来 —— 那会让「清空」
+     * 一离开页面就失效，用户看到的是"清不干净"。重新点播任意一首时清掉这个标记。
+     */
+    private val _queueCleared = MutableStateFlow(false)
+    val queueCleared: StateFlow<Boolean> = _queueCleared.asStateFlow()
+
     /** 已经出现过的曲目，用于去重。key 防同平台重复，title 防跨平台同名。 */
     private val feedSeenKeys = mutableSetOf<String>()
     private val feedSeenTitles = mutableSetOf<String>()
@@ -464,6 +473,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * 真正的实时推荐只发生在 [RECOMMEND] 模式 + 队尾，见 [loadMoreFeed]。
      */
     fun startFeed() {
+        // 用户刚清空过队列：保持空，别用兜底曲库把歌又填回来。
+        // 空白页加一句「已清空」比"清完又冒出一批歌"诚实。
+        if (_queueCleared.value) return
         if (_feed.value.isNotEmpty() || feedJob?.isActive == true) return
         val queued = player.queue.value.filter { it.uri.isNotBlank() }
         if (queued.isNotEmpty()) {
@@ -472,6 +484,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         feedJob = viewModelScope.launch {
             _feedLoading.value = true
+            // 队列空 + 磁盘上存着一份**空的**播放现场 = 用户清空过，不是第一次冷启动。
+            // 没有这道判断，重启后 startFeed 会用兜底曲库把队列填满并自动起播，
+            // 用户看到的就是"清空了又自己长出来"。
+            if (container.queueSnapshotStore.read()?.tracks?.isEmpty() == true) {
+                _queueCleared.value = true
+                _feedEnded.value = false
+                _feedLoading.value = false
+                return@launch
+            }
             resetFeedState()
             appendToFeed(fallbackFeed())
             // 从推荐页点进来的那首歌可能不在兜底里：放到第一页，用户才不会看到
@@ -500,6 +521,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 队列曲目已经带可播地址，直接入流；顺手喂进去重和歌手扩散的种子。 */
     private fun adoptQueue(queued: List<MusicTrack>) {
         resetFeedState()
+        // 队列里重新有歌了，「已清空」不再成立
+        _queueCleared.value = false
         queued.forEach { track ->
             feedSeenKeys.add(track.key)
             titleKey(track.title, track.artist)
@@ -567,6 +590,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun restartFeed() {
         feedJob?.cancel()
         _feed.value = emptyList()
+        // 手动刷新 = 用户要歌，清空标记作废，否则 startFeed 会直接返回、页面一直空
+        _queueCleared.value = false
         resetFeedState()
         startFeed()
     }
@@ -1048,7 +1073,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val queue = tracks.drop(startIndex.coerceAtLeast(0))
         if (queue.isEmpty()) return
         if (queue.none { it.source == TrackSource.ONLINE && it.uri.isBlank() }) {
-            player.play(tracks, startIndex)
+            playAsQueue(tracks, startIndex)
             onEvent(OnlinePlayEvent.Ready(null))
             return
         }
@@ -1070,7 +1095,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     getApplication<Application>().getString(R.string.play_unavailable),
                 ))
             } else {
-                player.play(resolved, 0)
+                playAsQueue(resolved, 0)
                 onEvent(OnlinePlayEvent.Ready(null))
             }
         }
@@ -1078,10 +1103,127 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------------------------------------------------------------- 播放
 
-    fun playLocal(startIndex: Int) = player.play(session.local.value, startIndex)
+    fun playLocal(startIndex: Int) = playAsQueue(session.local.value, startIndex)
 
     fun play(tracks: List<MusicTrack>, startIndex: Int) {
-        if (tracks.isNotEmpty()) player.play(tracks, startIndex)
+        playAsQueue(tracks, startIndex)
+    }
+
+    /**
+     * 用户点播的统一入口。
+     *
+     * 先换播放器队列，再把流整体镜像过去。**只改队列不同步流，播放页就不会刷新** ——
+     * 播放页的数据源是 [feed]，而负责对齐的 [adoptQueueIfChanged] 只在页面重新
+     * 可见时跑一次（onViewCreated / onHiddenChanged）。用户本来就在播放页、
+     * 去搜索页点了首歌再回来，Fragment 显隐状态没变，那个回调根本不触发，
+     * 页面就停在上一次的歌上，声音却已经是新的。
+     *
+     * 所以任何「用户主动点播」都必须走这里，不要再直接调 player.play。
+     */
+    private fun playAsQueue(tracks: List<MusicTrack>, startIndex: Int) {
+        if (tracks.isEmpty()) return
+        // 用户重新点播等于放弃上一轮「补队列」，否则旧搜索结果会继续往新队列里塞歌
+        queueFillJob?.cancel()
+        player.play(tracks, startIndex)
+        val playable = tracks.filter { it.uri.isNotBlank() }
+        // 全是空地址（在线曲目没换到 url）时不能把流清空：那会让播放页直接变白
+        if (playable.isNotEmpty()) adoptQueue(playable)
+    }
+
+    /** 队列里已经有歌：点播一首时只插这一首，不碰用户原来的队列。 */
+    private fun hasQueue(): Boolean = player.queue.value.any { it.uri.isNotBlank() }
+
+    /**
+     * 把一首歌插到「正在播的那首之后」并开始播。
+     *
+     * 队列为空时退回整队播放；[player.playInserted] 返回 false 说明队列是空的。
+     */
+    private fun playInserted(track: MusicTrack) {
+        // 上一轮「补搜索队列」必须停：它会把旧搜索结果继续塞进用户自己的队列
+        queueFillJob?.cancel()
+        if (player.playInserted(track)) {
+            insertIntoFeed(track)
+        } else {
+            playAsQueue(listOf(track), 0)
+        }
+    }
+
+    /** 把曲目插到流里当前播放项之后：播放页按 key 定位，插在中间不会打断当前页。 */
+    private fun insertIntoFeed(track: MusicTrack) {
+        // 队列里重新有歌了，「已清空」不再成立
+        _queueCleared.value = false
+        val feed = _feed.value
+        if (feed.any { it.key == track.key }) return
+        val playingKey = playerState.value.track?.key
+        val at = feed.indexOfFirst { it.key == playingKey }
+        val insertAt = if (at >= 0) at + 1 else feed.size
+        _feed.value = feed.toMutableList().apply { add(insertAt, track) }
+        claim(track)
+    }
+
+    /** 追加一首到队列和流。已存在返回 false，UI 据此提示「已在列表里」。 */
+    private fun appendTrack(track: MusicTrack): Boolean {
+        if (!player.appendToQueue(track)) return false
+        _queueCleared.value = false
+        if (!_feed.value.any { it.key == track.key }) {
+            claim(track)
+            _feed.value = _feed.value + track
+        }
+        return true
+    }
+
+    /**
+     * 搜索结果里的「加入播放列表」。
+     *
+     * 在线曲目地址是空的，先取一次址再入队 —— 队列里不能有空地址，
+     * 滑到那首就会断（见 [syncFeedQueue]）。取不到就如实返回失败。
+     */
+    fun enqueueTrack(track: MusicTrack, onResult: (EnqueueOutcome) -> Unit) {
+        if (track.uri.isNotBlank()) {
+            onResult(if (appendTrack(track)) EnqueueOutcome.ADDED else EnqueueOutcome.DUPLICATE)
+            return
+        }
+        viewModelScope.launch {
+            val resolved = resolvePlayable(track)
+            onResult(
+                when {
+                    resolved == null -> EnqueueOutcome.FAILED
+                    appendTrack(resolved) -> EnqueueOutcome.ADDED
+                    else -> EnqueueOutcome.DUPLICATE
+                },
+            )
+        }
+    }
+
+    /**
+     * 从头补齐搜索队列：起播只等用户点的那一首，其余在后台按搜索结果顺序补进来。
+     *
+     * 为什么不在点播时一次解析完：40 首候选受 450ms 同域名节流串行，等它等于点首歌
+     * 卡十秒。用户的预期是「点下去就响」，队列长起来是后台的事。
+     *
+     * 先 join 搜索任务再取列表：点歌时验证可能还没跑完，直接读 [online] 只能补到
+     * 当时已经上屏的那几首，后面的永远补不上。
+     */
+    private fun fillQueueFromSearch(playing: MusicTrack) {
+        queueFillJob?.cancel()
+        queueFillJob = viewModelScope.launch {
+            val query = onlineQuery
+            onlineJob?.join()
+            // 等待期间换了关键词：这批结果已经没人要了
+            if (query != onlineQuery) return@launch
+            val pending = _online.value.filter { track ->
+                track.key != playing.key && player.queue.value.none { it.key == track.key }
+            }
+            if (pending.isEmpty()) return@launch
+            for (chunk in pending.chunked(QUEUE_FILL_PARALLEL)) {
+                // 块内并发、块间串行：同域名的请求仍受节流排队，但网易云和酷狗
+                // 各有一条队，跨平台能并行；顺序也还是搜索结果的顺序
+                val resolved = chunk.map { track ->
+                    async { resolvePlayable(track) }
+                }.awaitAll().filterNotNull()
+                resolved.forEach(::appendTrack)
+            }
+        }
     }
 
     fun toggle() = player.toggle()
@@ -1182,13 +1324,25 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    /** 清空队列只留当前曲，返回删掉的条数。 */
+    /**
+     * 清空整个队列（含正在播的那首），播放停止。返回删掉的条数。
+     *
+     * 三件事必须一起做，少一件用户就会看到"清不干净"：
+     * 1) 播放器时间线清空 —— 否则声音还在；
+     * 2) feed 清空 —— 否则播放页还挂着那批歌；
+     * 3) 打上 [_queueCleared] —— 否则切走再切回来，`startFeed` 会用兜底曲库填满。
+     * 另外两个后台任务必须停：补搜索队列的任务还在往队列里塞歌，和清空相反。
+     */
     fun clearQueue(): Int {
         val removed = player.clearQueue()
         if (removed <= 0) return 0
-        // 清完之后队列只剩一首，就是刚才在播的那首（clearQueue 保证不删它）
-        val playing = player.queue.value.firstOrNull()?.key ?: return removed
-        _feed.value = _feed.value.filter { it.key == playing }
+        queueFillJob?.cancel()
+        feedJob?.cancel()
+        resetFeedState()
+        _feed.value = emptyList()
+        _feedEnded.value = false
+        _feedLoading.value = false
+        _queueCleared.value = true
         return removed
     }
 
@@ -1216,6 +1370,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * 这一层不再出现「整次失败」—— 最坏情况是空列表 + 一句原因，不会是空白页加错误弹窗。
      *
      * 输入不足两个字直接清空，避免每敲一个字母就打一次平台接口。
+     *
+     * **验证是流式的**：可播性验证每出一首就上屏一首（[PlayableFilter.filterStreaming]），
+     * 不等整批取完。候选 40 首、同域名 450ms 节流串行，整批验证要九秒以上；
+     * 流式之后第一首一秒内就能点到。
      */
     fun searchOnline(keyword: String) {
         val query = keyword.trim()
@@ -1229,52 +1387,83 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         onlineQuery = query
         onlineJob = viewModelScope.launch {
-            delay(350)
+            delay(SEARCH_DEBOUNCE_MS)
             _onlineLoading.value = true
+            // 旧结果先清掉：新关键词的列表只能由这一轮写入
+            _online.value = emptyList()
+            _onlineErrors.value = emptyMap()
+            _onlineError.value = null
+
             val result = container.onlineSourceRouter.search(query)
             // 请求期间用户又改了关键词：这次结果作废，不能让旧列表盖掉新输入
-            if (query != onlineQuery) {
-                return@launch
-            }
-            // 搜索结果里播不了的曲目直接不展示
-            val playable = container.playableFilter.filter(result.tracks)
-            _online.value = playable
+            if (query != onlineQuery) return@launch
             // 下划线开头的是路由层的整体状态（如 `_offline`），不是某个平台的失败，别当平台名展示
             _onlineErrors.value = result.errors.filterKeys { !it.startsWith("_") }
+
+            val playable = container.playableFilter.filterStreaming(result.tracks) { batch ->
+                // 验证出一批就追加一批；loading 保持到全部完成，
+                // 免得中途空窗时页面误报「没有找到相关歌曲」
+                if (query == onlineQuery) _online.value = _online.value + batch
+            }
+            if (query != onlineQuery) return@launch
+            _onlineLoading.value = false
             _onlineError.value = when {
                 playable.isNotEmpty() -> null
-                result.tracks.isEmpty() -> {
-                    if (container.onlineSourceRouter.backendOnline.value == false) {
-                        getApplication<Application>().getString(R.string.search_offline_only_kuwo)
-                    } else {
-                        null
-                    }
-                }
+                result.tracks.isEmpty() && container.onlineSourceRouter.backendOnline.value == false ->
+                    getApplication<Application>().getString(R.string.search_offline_only_kuwo)
 
-                else -> getApplication<Application>().getString(R.string.search_no_playable)
+                result.tracks.isNotEmpty() ->
+                    getApplication<Application>().getString(R.string.search_no_playable)
+
+                else -> null
             }
-            _onlineLoading.value = false
         }
     }
 
     private var onlineQuery: String = ""
+
+    /** 后台补齐搜索队列的任务。用户重新点播时取消，旧结果不许污染新队列。 */
+    private var queueFillJob: Job? = null
 
     /**
      * 点播一首在线歌曲。
      *
      * 后端在线时由后端换地址（能跨平台自动换源）；后端不在时酷我曲目走本机直连，
      * 其它平台的曲目明确提示「需要连接后端」，不假装成会员限制。
+     *
+     * 队列策略（搜索页点歌）：
+     * - 当前队列里有歌 → 只把这插到当前曲后面播，用户原来的歌单不动；
+     * - 队列是空的 → 整个搜索列表当队列，从这首开始，其余后台按序补齐。
      */
     fun playOnline(track: MusicTrack, onEvent: (OnlinePlayEvent) -> Unit) {
         viewModelScope.launch {
             val playback: OnlinePlayback = container.onlineSourceRouter.play(track)
             val resolved = playback.track
-            if (resolved != null) {
-                player.play(listOf(resolved), 0)
-                onEvent(OnlinePlayEvent.Ready(playbackNotice(playback)))
-            } else {
+            if (resolved == null) {
                 onEvent(OnlinePlayEvent.Failed(playback.message ?: "当前不可播放"))
+                return@launch
             }
+            if (hasQueue()) {
+                playInserted(resolved)
+            } else {
+                playAsQueue(listOf(resolved), 0)
+                fillQueueFromSearch(resolved)
+            }
+            onEvent(OnlinePlayEvent.Ready(playbackNotice(playback)))
+        }
+    }
+
+    /**
+     * 点播一首本地/云端搜索结果。
+     *
+     * 与 [playOnline] 同一套队列策略，只是地址现成、不用等网络。
+     */
+    fun playSearchTrack(candidates: List<MusicTrack>, index: Int) {
+        val track = candidates.getOrNull(index) ?: return
+        if (hasQueue()) {
+            playInserted(track)
+        } else {
+            playAsQueue(candidates, index)
         }
     }
 
@@ -1478,6 +1667,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         /** 一次最多预解析多少首在线曲目换地址；多了会明显慢。 */
         const val BATCH_PREFETCH = 5
 
+        /** 搜索输入防抖：按键停下 350ms 才打接口。 */
+        const val SEARCH_DEBOUNCE_MS = 350L
+
+        /** 后台补搜索队列时每块并发几首：块内并发保速度，块间串行保顺序。 */
+        const val QUEUE_FILL_PARALLEL = 4
+
         /** 刷歌流每次补多少首。少了要频繁请求，多了解析等待变长。 */
         const val FEED_PAGE_SIZE = 20
 
@@ -1508,3 +1703,6 @@ sealed interface OnlinePlayEvent {
     data class Ready(val notice: String?) : OnlinePlayEvent
     data class Failed(val message: String) : OnlinePlayEvent
 }
+
+/** 「加入播放列表」的三种结局：加进去 / 已经有了 / 拿不到地址。 */
+enum class EnqueueOutcome { ADDED, DUPLICATE, FAILED }

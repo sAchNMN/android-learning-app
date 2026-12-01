@@ -77,7 +77,8 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
             toast(R.string.player_disliked)
         },
         onShowComments = { track -> CommentSheet(requireActivity(), viewModel, track).show() },
-        onMore = { showMenu() },
+        // 定时 / 倍速 / 音质都在「更多」里，不再各占一个图标
+        onMore = { showSettings() },
         onFullscreen = { ImmersivePlayerActivity.start(requireContext()) },
     )
 
@@ -119,6 +120,12 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
                 viewModel.feedLoading.collect { renderEmptyHint() }
             }
         }
+        // 用户清空队列：空态文案要换成「已清空」，不能继续显示「正在为你选歌」
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.queueCleared.collect { renderEmptyHint() }
+            }
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.feedEnded.collect { ended ->
@@ -152,7 +159,12 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
                     val key = state.track?.key ?: return@collect
                     if (key == activeTrackKey) return@collect
                     val index = tracks.indexOfFirst { it.key == key }
-                    if (index < 0) return@collect
+                    if (index < 0) {
+                        // 正在播的这首不在流里：别处点播换过队列，而本页一直是可见的，
+                        // onHiddenChanged 不会触发。补一次对齐，否则页面会一直停在上一首。
+                        viewModel.adoptQueueIfChanged()
+                        return@collect
+                    }
                     activeTrackKey = key
                     if (binding.playerPager.currentItem != index) {
                         binding.playerPager.setCurrentItem(index, true)
@@ -236,6 +248,7 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         if (!empty) return
         binding.playerEmpty.setText(
             when {
+                viewModel.queueCleared.value -> R.string.player_queue_cleared
                 viewModel.feedEnded.value -> R.string.player_feed_ended
                 else -> R.string.player_feed_loading
             },
@@ -292,8 +305,13 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         }
     }
 
-    /** 低频播放设置收进「更多」，不挤占底部传输控制条。 */
-    private fun showMenu() {
+    /**
+     * 低频播放设置：定时关闭 + 倍速 + 音质 + 动作项（保存到歌单 / 歌词校准 / AB 循环）。
+     *
+     * 一个入口看全，不再按组拆成多个图标 —— 拆开之后同一组设置有了四个入口，
+     * 每个图标还要靠用户认形态，得不偿失。
+     */
+    private fun showSettings() {
         NowPlayingMenuSheet(
             activity = requireActivity(),
             viewModel = viewModel,

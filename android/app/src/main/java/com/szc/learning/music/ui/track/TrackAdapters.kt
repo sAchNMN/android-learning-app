@@ -25,6 +25,9 @@ import com.szc.learning.music.ui.common.sourceShortLabel
  * [onLongClick] 默认 null：只有自建歌单详情页这类需要行级操作的场景才传，
  * 传了才注册长按监听，正常列表不会因为长按没反应而误触反馈。
  *
+ * [onAddToQueue] 默认 null：只有搜索页显示行尾「加入队列」按钮。不传就整块 GONE ——
+ * 其它列表里多一个加号只会让人以为点了能加进歌单。
+ *
  * 参数顺序不能动：`onClick` 必须排最后 —— 现有调用点大量使用尾随 lambda
  * `TrackAdapter { index -> ... }`，一旦它后面再挂一个函数参数，
  * 尾随 lambda 就会绑到那个参数上，编译直接炸。
@@ -32,6 +35,7 @@ import com.szc.learning.music.ui.common.sourceShortLabel
 class TrackAdapter(
     private val activeKey: String? = null,
     private val onLongClick: ((MusicTrack) -> Unit)? = null,
+    private val onAddToQueue: ((MusicTrack) -> Unit)? = null,
     private val onClick: (index: Int) -> Unit,
 ) : ListAdapter<MusicTrack, TrackAdapter.Holder>(DIFF) {
 
@@ -76,6 +80,14 @@ class TrackAdapter(
                 if (longPress == null || index == RecyclerView.NO_POSITION) return@setOnLongClickListener false
                 longPress(getItem(index))
                 true
+            }
+            val addToQueue = onAddToQueue
+            binding.trackAdd.isVisible = addToQueue != null
+            binding.trackAdd.setOnClickListener {
+                val index = bindingAdapterPosition
+                if (addToQueue == null || index == RecyclerView.NO_POSITION) return@setOnClickListener
+                // 按钮在行内，点击不该顺带触发整行播放
+                addToQueue(getItem(index))
             }
         }
     }

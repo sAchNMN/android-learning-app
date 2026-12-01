@@ -21,6 +21,7 @@ import com.szc.learning.core.common.music.MusicTrack
 import com.szc.learning.core.common.toast
 import com.szc.learning.databinding.ActivitySearchBinding
 import com.szc.learning.music.ui.MusicViewModel
+import com.szc.learning.music.ui.EnqueueOutcome
 import com.szc.learning.music.ui.OnlinePlayEvent
 import com.szc.learning.ui.theme.ThemeManager
 import com.szc.learning.ui.theme.clearWindowBackground
@@ -57,7 +58,9 @@ class SearchActivity : AppCompatActivity() {
     private val onlineHeader = SectionHeaderAdapter()
     private val localHeader = SectionHeaderAdapter()
 
-    private val onlineAdapter = TrackAdapter { index ->
+    private val onlineAdapter = TrackAdapter(
+        onAddToQueue = { track -> addToQueue(track) },
+    ) { index ->
         val track = viewModel.online.value.getOrNull(index) ?: return@TrackAdapter
         hideKeyboard()
         viewModel.playOnline(track) { event ->
@@ -72,11 +75,28 @@ class SearchActivity : AppCompatActivity() {
         }
     }
 
-    private val localAdapter = TrackAdapter { index ->
+    private val localAdapter = TrackAdapter(
+        onAddToQueue = { track -> addToQueue(track) },
+    ) { index ->
         if (index in localResults.indices) {
             hideKeyboard()
-            viewModel.play(localResults, index)
+            viewModel.playSearchTrack(localResults, index)
             startActivity(MainActivity.playerIntent(this))
+        }
+    }
+
+    /** 行尾「加入播放列表」：加到当前播放队列末尾，不动正在播的那首。 */
+    private fun addToQueue(track: MusicTrack) {
+        viewModel.enqueueTrack(track) { outcome ->
+            toast(
+                getString(
+                    when (outcome) {
+                        EnqueueOutcome.ADDED -> R.string.search_added_to_queue
+                        EnqueueOutcome.DUPLICATE -> R.string.search_already_in_queue
+                        EnqueueOutcome.FAILED -> R.string.search_add_failed
+                    },
+                ),
+            )
         }
     }
 
@@ -150,10 +170,12 @@ class SearchActivity : AppCompatActivity() {
         val onlineError = viewModel.onlineError.value
         val attempted = query.length >= 2
 
+        // 已经有结果就先按「在线」显示标题：流式验证期间 loading 还是 true，
+        // 挂着「搜索中」会让人以为下面那些歌是占位
         onlineHeader.setTitle(
             when {
-                loading -> getString(R.string.search_section_online_loading)
                 online.isNotEmpty() -> getString(R.string.search_section_online)
+                loading -> getString(R.string.search_section_online_loading)
                 else -> null
             },
         )
