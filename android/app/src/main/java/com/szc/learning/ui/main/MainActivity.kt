@@ -32,6 +32,8 @@ import com.szc.learning.music.ui.MusicViewModel
 import com.szc.learning.music.ui.library.LibraryFragment
 import com.szc.learning.music.ui.mine.MineFragment
 import com.szc.learning.music.ui.common.showQueueSheet
+import com.szc.learning.music.ui.motion.Motion
+import com.szc.learning.music.ui.motion.SpringInterpolator
 import com.szc.learning.music.ui.player.PlayerFragment
 import com.szc.learning.music.ui.recommend.RecommendFragment
 import com.szc.learning.music.ui.widget.BottomNavBar
@@ -220,9 +222,12 @@ class MainActivity : AppCompatActivity() {
     /** 首次进入某 tab 时才创建 Fragment，之后只切显隐。 */
     private fun showTab(index: Int) {
         val target = index.coerceIn(0, tags.lastIndex)
-        currentTab = target
         val targetTag = tags[target]
         val manager = supportFragmentManager
+        // 重复点当前 tab：内容和 chrome 都没变化，跳过 Fragment 事务与系统栏设置
+        if (target == currentTab && manager.findFragmentByTag(targetTag) != null) return
+        val previous = currentTab
+        currentTab = target
         val existing = manager.findFragmentByTag(targetTag)
 
         val transaction = manager.beginTransaction().setReorderingAllowed(true)
@@ -238,6 +243,42 @@ class MainActivity : AppCompatActivity() {
 
         binding.tabBar.select(target)
         applyChrome()
+
+        // 切 tab 的内容入场。首次落到默认 tab 时 content 由各页面自己的首屏动画负责，
+        // 这里只在真正发生切换时补一段过渡，避免两套动画叠在一起。
+        if (target != previous) {
+            animateTabIn(manager.findFragmentByTag(targetTag)?.view, target)
+        }
+    }
+
+    /**
+     * tab 内容入场：从下方 10dp 滑入 + 淡入，220ms 落定。
+     *
+     * 只对整块内容 View 做一次属性动画（不是给列表每个 item 各挂一个 animator），
+     * 每帧成本就是一次 RenderNode 变换 + 全屏 alpha 合成，和滚动列表互不打扰。
+     */
+    private fun animateTabIn(view: android.view.View?, tab: Int) {
+        if (view == null) return
+        view.animate().cancel()
+        if (Motion.animationsDisabled(this)) {
+            view.alpha = 1f
+            view.translationY = 0f
+            return
+        }
+        view.alpha = 0f
+        view.translationY = resources.displayMetrics.density * TAB_ENTER_DISTANCE_DP
+        // 锚到真正绘制的那一帧再起动画：慢设备上从 commitNow 到首帧可能隔很久，
+        // 提前 start() 会让动画在第一帧就跑到中段甚至终态。
+        view.doOnPreDraw {
+            // 这一帧之前用户可能又切走了：目标已变就放弃本次入场
+            if (currentTab != tab) return@doOnPreDraw
+            view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(TAB_ENTER_DURATION_MS)
+                .setInterpolator(SpringInterpolator(0.46f, Motion.SMOOTH))
+                .start()
+        }
     }
 
     private fun createFragment(tag: String): Fragment = when (tag) {
@@ -372,6 +413,10 @@ class MainActivity : AppCompatActivity() {
         private const val TAG_RECOMMEND = "tab_recommend"
         private const val TAG_LOCAL = "tab_local"
         private const val TAG_MINE = "tab_mine"
+
+        /** 切 tab 时内容入场：位移距离（dp）与落定时长。 */
+        private const val TAB_ENTER_DISTANCE_DP = 10f
+        private const val TAB_ENTER_DURATION_MS = 220L
 
         /** 登录页在完成登录后启动主界面，并指定第一个 tab。 */
         fun intent(context: Context, startTab: Int = DEFAULT_TAB): Intent =

@@ -58,6 +58,12 @@ class GlassPainter(private val context: Context) {
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val hairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
+    // 线宽与内缩只跟屏幕密度有关，构造时算一次；绘制里不再做 dp 换算
+    private val hairlineWidth = context.dp(0.8f)
+    private val rimWidth = context.dp(1f)
+    private val edgeInset = context.dp(0.5f)
+    private val rimInset = context.dp(1.3f)
+
     private val panelPath = Path()
     private val edgePath = Path()
     private val rimPath = Path()
@@ -65,12 +71,33 @@ class GlassPainter(private val context: Context) {
     private val edgeRect = RectF()
     private val rimRect = RectF()
 
+    // ---------------------------------------------------------------- 帧间缓存
+    // 底部导航的胶囊滑动时，整块面板每帧都要重画一次。渐变和 squircle 路径
+    // 只跟尺寸/圆角/配色有关，缓存下来后每帧只剩几次 drawRect / drawPath。
+    // 不缓存会产生 3 个 LinearGradient + 3 条 120 段折线的 Path 的每秒分配，
+    // 低端机上这就是胶囊动起来时的 GC 抖动来源。
+    private var sheenShader: LinearGradient? = null
+    private var edgeShader: LinearGradient? = null
+    private var rimShader: LinearGradient? = null
+    private var shaderW = -1f
+    private var shaderH = -1f
+    private var shaderDark = false
+    private var shaderFrost = -1f
+
+    private var pathW = -1f
+    private var pathH = -1f
+    private var pathRadius = -1f
+    private var pathExponent = -1f
+
     fun configure(spec: GlassSpec, dark: Boolean, cornerRadius: Float, cornerExponent: Float = 4.2f) {
         this.spec = spec.clamped()
         this.dark = dark
         this.cornerRadius = cornerRadius
         this.cornerExponent = cornerExponent
         surfaceColor = context.themeColor(R.attr.auSurface)
+        // 外观变了：渐变和圆角路径都要重建
+        shaderFrost = -1f
+        pathW = -1f
     }
 
     /** 画整块面板。坐标系就是控件自己的 0..width / 0..height。 */
@@ -80,6 +107,7 @@ class GlassPainter(private val context: Context) {
         val h = height.toFloat()
         val frost = spec.frost.coerceIn(0f, 1f)
         buildPaths(w, h)
+        ensureShaders(w, h, frost)
 
         canvas.save()
         canvas.clipPath(panelPath)
@@ -96,9 +124,36 @@ class GlassPainter(private val context: Context) {
         }
         canvas.drawRect(0f, 0f, w, h, fillPaint)
 
-        // 2. 竖向柔光
+        // 2. 竖向柔光（shader 已缓存，帧间只换一次 paint 引用）
+        sheenPaint.shader = sheenShader
+        canvas.drawRect(0f, 0f, w, h, sheenPaint)
+
+        // 3. 边缘收暗：左右各压一条，把面板从背景里"托"起来
+        edgePaint.shader = edgeShader
+        canvas.drawRect(0f, 0f, w, h, edgePaint)
+
+        canvas.restore()
+
+        drawRim(canvas)
+    }
+
+    /**
+     * 柔光 / 收暗 / 镜面高光三张渐变只跟尺寸、明暗、磨砂度有关。
+     * 尺寸和外观没变时直接复用，胶囊滑动的每一帧就不会再 new LinearGradient。
+     */
+    private fun ensureShaders(w: Float, h: Float, frost: Float) {
+        if (sheenShader != null && w == shaderW && h == shaderH &&
+            dark == shaderDark && frost == shaderFrost
+        ) {
+            return
+        }
+        shaderW = w
+        shaderH = h
+        shaderDark = dark
+        shaderFrost = frost
+
         val sheen = 0.20f + 0.30f * frost
-        sheenPaint.shader = LinearGradient(
+        sheenShader = LinearGradient(
             0f,
             0f,
             0f,
@@ -119,12 +174,8 @@ class GlassPainter(private val context: Context) {
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP,
         )
-        canvas.drawRect(0f, 0f, w, h, sheenPaint)
-        sheenPaint.shader = null
-
-        // 3. 边缘收暗：左右各压一条，把面板从背景里"托"起来
         val edge = if (dark) 0.14f else 0.05f
-        edgePaint.shader = LinearGradient(
+        edgeShader = LinearGradient(
             0f,
             0f,
             w,
@@ -138,27 +189,7 @@ class GlassPainter(private val context: Context) {
             floatArrayOf(0f, 0.16f, 0.84f, 1f),
             Shader.TileMode.CLAMP,
         )
-        canvas.drawRect(0f, 0f, w, h, edgePaint)
-        edgePaint.shader = null
-
-        canvas.restore()
-
-        drawRim(canvas, h)
-    }
-
-    private fun drawRim(canvas: Canvas, h: Float) {
-        // 外圈发丝线：把面板从背景里"切"出来，没有它边缘会糊成一片
-        hairlinePaint.strokeWidth = context.dp(0.8f)
-        hairlinePaint.color = if (dark) {
-            withAlpha(Color.WHITE, 0.20f)
-        } else {
-            withAlpha(Color.BLACK, 0.13f)
-        }
-        canvas.drawPath(edgePath, hairlinePaint)
-
-        // 镜面高光：顶部最亮，到底部回一点亮，像一圈被环境光打亮的玻璃边
-        rimPaint.strokeWidth = context.dp(1f)
-        rimPaint.shader = LinearGradient(
+        rimShader = LinearGradient(
             0f,
             0f,
             0f,
@@ -171,21 +202,44 @@ class GlassPainter(private val context: Context) {
             floatArrayOf(0f, 0.62f, 1f),
             Shader.TileMode.CLAMP,
         )
+    }
+
+    private fun drawRim(canvas: Canvas) {
+        // 外圈发丝线：把面板从背景里"切"出来，没有它边缘会糊成一片
+        hairlinePaint.strokeWidth = hairlineWidth
+        hairlinePaint.color = if (dark) {
+            withAlpha(Color.WHITE, 0.20f)
+        } else {
+            withAlpha(Color.BLACK, 0.13f)
+        }
+        canvas.drawPath(edgePath, hairlinePaint)
+
+        // 镜面高光：顶部最亮，到底部回一点亮，像一圈被环境光打亮的玻璃边
+        rimPaint.strokeWidth = rimWidth
+        rimPaint.shader = rimShader
         canvas.drawPath(rimPath, rimPaint)
-        rimPaint.shader = null
     }
 
     private fun buildPaths(w: Float, h: Float) {
+        // squircle 每条边由 40 段折线组成，三条路径每帧重算一次纯属浪费
+        if (w == pathW && h == pathH && cornerRadius == pathRadius &&
+            cornerExponent == pathExponent
+        ) {
+            return
+        }
+        pathW = w
+        pathH = h
+        pathRadius = cornerRadius
+        pathExponent = cornerExponent
+
         rect.set(0f, 0f, w, h)
         Squircle.path(rect, cornerRadius, panelPath, cornerExponent)
 
         // 发丝线和镜面高光必须错开：同一位置画两道描边，白的会把黑的盖掉，
         // 浅色背景上边框就消失了。内圈 0.5dp 画切边，1.3dp 画高光。
-        val edgeInset = context.dp(0.5f)
         edgeRect.set(edgeInset, edgeInset, w - edgeInset, h - edgeInset)
         Squircle.path(edgeRect, (cornerRadius - edgeInset).coerceAtLeast(0f), edgePath, cornerExponent)
 
-        val rimInset = context.dp(1.3f)
         rimRect.set(rimInset, rimInset, w - rimInset, h - rimInset)
         Squircle.path(rimRect, (cornerRadius - rimInset).coerceAtLeast(0f), rimPath, cornerExponent)
     }

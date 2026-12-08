@@ -36,6 +36,8 @@ class PlayerAdapter(
     private val onPrevious: () -> Unit,
     private val onNext: () -> Unit,
     private val onCyclePlayMode: () -> Unit,
+    /** 长按播放方式按钮：弹出竖列表，由页面决定提示位置。 */
+    private val onShowPlayMode: (View) -> Unit,
     private val onSeek: (Float) -> Unit,
     private val onSeekTo: (Long) -> Unit,
     private val onShowLyrics: (MusicTrack, String) -> Unit,
@@ -209,6 +211,16 @@ class PlayerAdapter(
         var boundPosition: Int = RecyclerView.NO_POSITION
             private set
 
+        /**
+         * 已写进时间文字的进度 / 时长。
+         *
+         * 进度流 350ms 一跳，但格式化后的字符串一秒才变一次；以前每跳都 setText，
+         * 即使内容没变也会触发 TextView 的重绘甚至重新测量。这里按「显示内容」做缓存，
+         * 只有真的换了一秒才写一次。
+         */
+        private var shownPositionKey = Long.MIN_VALUE
+        private var shownDurationMs = Long.MIN_VALUE
+
         init {
             binding.playerSeek.apply {
                 showKnob = true
@@ -221,6 +233,10 @@ class PlayerAdapter(
             binding.playerMode.setOnClickListener {
                 onCyclePlayMode()
                 binding.playerMode.springPop(startScale = 0.78f, durationSeconds = 0.4f)
+            }
+            binding.playerMode.setOnLongClickListener {
+                onShowPlayMode(binding.playerMode)
+                true
             }
             binding.playerFavorite.setOnClickListener {
                 track?.let {
@@ -370,8 +386,16 @@ class PlayerAdapter(
             } else {
                 0f
             }
-            binding.playerPosition.text = formatDuration(positionMs)
-            binding.playerDuration.text = formatDuration(durationMs)
+            // 秒数相同显示就相同；0ms 单独算一档（它会显示 --:--）
+            val positionKey = if (positionMs <= 0L) -1L else positionMs / 1000L
+            if (positionKey != shownPositionKey) {
+                shownPositionKey = positionKey
+                binding.playerPosition.text = formatDuration(positionMs)
+            }
+            if (durationMs != shownDurationMs) {
+                shownDurationMs = durationMs
+                binding.playerDuration.text = formatDuration(durationMs)
+            }
         }
     }
 

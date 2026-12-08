@@ -3,6 +3,8 @@ package com.szc.learning.ui.theme
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
+import android.content.res.Resources
+import android.util.SparseIntArray
 import android.util.TypedValue
 import android.view.View
 import androidx.annotation.AttrRes
@@ -15,6 +17,7 @@ import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.content.ContextCompat
 import com.szc.learning.R
 import com.szc.learning.music.ui.common.CoverArt
+import java.util.WeakHashMap
 
 /**
  * 5 套主题。每套是一个完整的调色板（亮/暗各一份），不是"只换一个强调色"。
@@ -139,14 +142,32 @@ object ThemeManager {
 /** 当前主题下的语义色。所有自绘控件都走这里。 */
 @ColorInt
 fun Context.themeColor(@AttrRes attr: Int): Int {
+    // 列表每次绑定、自绘控件每次绘制都会取色。resolveAttribute 本身不便宜，
+    // 而同一套主题的颜色在一次 Activity 生命周期里不会变 —— 直接缓存。
+    // key 用 Resources.Theme 实例：换主题 / 换明暗会重建 Activity 和新 Theme，
+    // 旧缓存随弱引用自然回收，不会串色。
+    val themeRef = theme
+    synchronized(colorCache) {
+        colorCache[themeRef]?.let { cached ->
+            val index = cached.indexOfKey(attr)
+            if (index >= 0) return cached.valueAt(index)
+        }
+    }
     val value = TypedValue()
-    if (!theme.resolveAttribute(attr, value, true)) return 0
-    return if (value.resourceId != 0) {
+    if (!themeRef.resolveAttribute(attr, value, true)) return 0
+    val color = if (value.resourceId != 0) {
         ContextCompat.getColor(this, value.resourceId)
     } else {
         value.data
     }
+    synchronized(colorCache) {
+        colorCache.getOrPut(themeRef) { SparseIntArray() }.put(attr, color)
+    }
+    return color
 }
+
+/** Key 是 Resources.Theme 本身：Activity 重建后旧 Theme 被回收，缓存随之失效。 */
+private val colorCache = WeakHashMap<Resources.Theme, SparseIntArray>()
 
 @ColorInt
 fun View.themeColor(@AttrRes attr: Int): Int = context.themeColor(attr)

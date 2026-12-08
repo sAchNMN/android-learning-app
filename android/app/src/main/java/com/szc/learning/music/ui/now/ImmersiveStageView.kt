@@ -161,7 +161,7 @@ class ImmersiveStageView @JvmOverloads constructor(
         glowBitmap?.let { canvas.drawBitmap(it, 0f, 0f, null) }
 
         motes.forEach { mote ->
-            motePaint.color = Color.argb((mote.alpha * 255).toInt(), 255, 255, 255)
+            motePaint.color = mote.color
             canvas.drawCircle(mote.x * width, mote.y * height, mote.radius, motePaint)
         }
     }
@@ -214,6 +214,9 @@ class ImmersiveStageView @JvmOverloads constructor(
         val phase: Float,
         val alpha: Float,
     ) {
+        /** 微尘颜色只跟自身透明度有关，提前算好，不在每帧的循环里做 argb 换算。 */
+        val color: Int = Color.argb((alpha * 255).toInt(), 255, 255, 255)
+
         fun advance(dt: Float, timeSeconds: Float) {
             y -= speed * dt
             if (y < -0.04f) {

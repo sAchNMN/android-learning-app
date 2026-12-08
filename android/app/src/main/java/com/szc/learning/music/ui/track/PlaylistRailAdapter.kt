@@ -47,19 +47,18 @@ class PlaylistRailAdapter(
         fun bind(playlist: Playlist) {
             binding.playlistTitle.text = playlist.title
             binding.playlistBadge.isVisible = showPlayBadge
-            // 同步回来的歌单没有曲目详情，封面是平台下发的 URL，包一层临时曲目交给 Coil
-            val artTrack = playlist.cover ?: playlist.coverUrl?.let { url ->
-                MusicTrack(
-                    id = playlist.key,
-                    title = playlist.title,
-                    artist = "",
-                    album = "",
-                    durationMs = 0,
-                    uri = "",
-                    artUri = url,
-                )
-            }
-            artTrack?.let { binding.playlistCover.bindArt(it, sizePx = 480) }
+            // 同步回来的歌单没有曲目详情，封面是平台下发的 URL，包一层临时曲目交给 Coil；
+            // 连 URL 都没有时也照样绑一次 —— 没封面就走占位图，不能让复用的封面留在原地
+            val artTrack = playlist.cover ?: MusicTrack(
+                id = playlist.key,
+                title = playlist.title,
+                artist = "",
+                album = "",
+                durationMs = 0,
+                uri = "",
+                artUri = playlist.coverUrl,
+            )
+            binding.playlistCover.bindArt(artTrack, sizePx = 480)
             binding.root.setOnClickListener {
                 if (bindingAdapterPosition != RecyclerView.NO_POSITION) onClick(playlist)
             }

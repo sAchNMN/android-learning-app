@@ -54,7 +54,16 @@ class GroupAdapter(
                 R.string.playlist_tracks,
                 group.tracks.size,
             )
-            group.coverTrack?.let { binding.trackCover.bindArt(it, sizePx = 160) }
+            // 组内没有曲目时也给一张占位封面，避免复用的行残留上一组的图
+            val coverTrack = group.coverTrack ?: MusicTrack(
+                id = group.key,
+                title = group.title,
+                artist = "",
+                album = "",
+                durationMs = 0,
+                uri = "",
+            )
+            binding.trackCover.bindArt(coverTrack, sizePx = 160)
             binding.root.setOnClickListener {
                 if (bindingAdapterPosition != RecyclerView.NO_POSITION) onClick(group)
             }

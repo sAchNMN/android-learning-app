@@ -633,20 +633,31 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
      */
     fun cyclePlayMode(): PlayMode? {
         val next = state.value.playMode.next()
-        val repeat = when (next) {
+        setPlayMode(next)
+        return next
+    }
+
+    /**
+     * 直接切到指定播放方式（长按弹出的竖列表里选的那种）。
+     *
+     * 和 [cyclePlayMode] 共用同一套映射与乐观写入：列表里点「随机」不需要先
+     * 从当前模式一格一格轮过去。命令发出后图标与提示立刻更新，真正的播放
+     * 状态仍以 Service 回调为准。
+     */
+    fun setPlayMode(mode: PlayMode) {
+        val repeat = when (mode) {
             PlayMode.SEQUENCE, PlayMode.RECOMMEND -> Player.REPEAT_MODE_OFF
             PlayMode.REPEAT_ALL, PlayMode.SHUFFLE -> Player.REPEAT_MODE_ALL
             PlayMode.REPEAT_ONE -> Player.REPEAT_MODE_ONE
         }
-        val shuffle = next == PlayMode.SHUFFLE
+        val shuffle = mode == PlayMode.SHUFFLE
         whenConnected { it.applyMode(repeat, shuffle = shuffle) }
         // 乐观写入：让图标和提示在同一帧就对上，后面 publish() 拿到的真值会覆盖它
         _state.value = _state.value.copy(
             shuffle = shuffle,
             repeatMode = repeat,
-            recommendMode = next == PlayMode.RECOMMEND,
+            recommendMode = mode == PlayMode.RECOMMEND,
         )
-        return next
     }
 
     /** 先关随机再改循环：顺序反过来的话，中间那一帧会出现两个都亮的状态。 */

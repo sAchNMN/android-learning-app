@@ -18,6 +18,7 @@ import com.szc.learning.music.ui.OnlinePlayEvent
 import com.szc.learning.music.ui.comments.CommentSheet
 import com.szc.learning.music.ui.common.iconRes
 import com.szc.learning.music.ui.common.labelRes
+import com.szc.learning.music.ui.common.showPlayModePopup
 import com.szc.learning.music.ui.common.showQueueSheet
 import com.szc.learning.music.ui.now.ImmersivePlayerActivity
 import com.szc.learning.music.ui.now.NowPlayingMenuSheet
@@ -67,6 +68,11 @@ class PlayerFragment : Fragment(R.layout.fragment_player) {
         onCyclePlayMode = {
             // 用返回值而不是回读 state：state 由 media3 回调驱动，这一帧还是旧模式
             viewModel.cyclePlayMode()?.let { toast(it.labelRes, it.iconRes) }
+        },
+        onShowPlayMode = { anchor ->
+            showPlayModePopup(requireActivity(), anchor, viewModel) { mode ->
+                toast(mode.labelRes, mode.iconRes)
+            }
         },
         onSeek = { fraction -> viewModel.seekToFraction(fraction) },
         onSeekTo = { positionMs -> viewModel.seekTo(positionMs) },

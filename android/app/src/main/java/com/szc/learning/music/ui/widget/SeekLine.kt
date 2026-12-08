@@ -101,11 +101,14 @@ class SeekLine @JvmOverloads constructor(
      */
     val isSeeking: Boolean get() = dragging
 
-    private val thickness: Float
-        get() = if (showKnob) context.dp(4f) else context.dp(2f)
+    // 每 350ms 都会重画一次，尺寸全部提前换算好，绘制时不再做 dp 换算
+    private val thinThickness = context.dp(2f)
+    private val knobThickness = context.dp(4f)
+    private val knobRadius = context.dp(6.5f)
+    private val knobShadowOffset = context.dp(1f)
 
-    private val knobRadius: Float
-        get() = context.dp(6.5f)
+    private val thickness: Float
+        get() = if (showKnob) knobThickness else thinThickness
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -137,7 +140,7 @@ class SeekLine @JvmOverloads constructor(
 
         if (showKnob) {
             val cx = (w * fraction).coerceIn(knobRadius, w - knobRadius)
-            canvas.drawCircle(cx, cy + context.dp(1f), knobRadius, knobShadow)
+            canvas.drawCircle(cx, cy + knobShadowOffset, knobRadius, knobShadow)
             canvas.drawCircle(cx, cy, knobRadius, knobPaint)
             if (knobRing) {
                 canvas.drawCircle(cx, cy, knobRadius - knobRingPaint.strokeWidth / 2f, knobRingPaint)

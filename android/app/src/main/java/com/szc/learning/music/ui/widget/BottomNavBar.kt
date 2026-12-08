@@ -5,6 +5,7 @@ import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -76,6 +77,33 @@ class BottomNavBar @JvmOverloads constructor(
     private val sweepPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private var barRadius = 0f
+
+    // ---------------------------------------------------------------- 帧间缓存
+    // 胶囊滑动 / 按下时整条导航每帧重画一次。颜色、dp 换算、轨道路径、扫光 shader
+    // 都和动画进度无关，缓存后每帧只剩几次 drawPath / drawRect —— 这是胶囊动画
+    // 在低端机上不掉帧的关键，避免每帧查主题色、重算 40 段折线路径、重建 shader。
+    private val trackInsetXPx = context.dp(TRACK_INSET_X_DP)
+    private val trackInsetYPx = context.dp(TRACK_INSET_Y_DP)
+    private val segPadPx = context.dp(SEG_PAD_DP)
+    private val rimWidthPx = context.dp(0.8f)
+    private val shadowOffsetPx = context.dp(1.2f)
+    private val shadowInsetPx = context.dp(1f)
+    private val shadowRect = RectF()
+    private val sweepMatrix = Matrix()
+    private var sweepShader: LinearGradient? = null
+
+    private var trackColor = 0
+    private var trackRimColor = 0
+    private var pillFillColor = 0
+    private var pillRimColor = 0
+    private var pillShadowColor = 0
+    private var sweepHighlightAlpha = 0f
+    private var trackBuiltTop = Float.NaN
+    private var trackBuiltBottom = Float.NaN
+
+    // 字体只建一次：切换 tab 时会重排全部标签，别每次都走 Typeface.create
+    private val fontMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val fontBold = Typeface.create("sans-serif-medium", Typeface.BOLD)
 
     // ---------------------------------------------------------------- 弹簧
     private val pillX = SpringValue(0f, 0.52f, 0.14f)
@@ -228,8 +256,8 @@ class BottomNavBar @JvmOverloads constructor(
         val previous = selectedIndex
         val changed = index != selectedIndex
         selectedIndex = index
-        applyColors()
         if (changed) {
+            applyColors()
             movePill(index, animate = true)
             animateIconSelection(previous, index)
         }
@@ -258,6 +286,25 @@ class BottomNavBar @JvmOverloads constructor(
         val idle = context.themeColor(
             if (dark) R.attr.auOnDarkSecondary else R.attr.auInkSecondary,
         )
+        val ink = context.themeColor(R.attr.auInk)
+
+        // 自绘部分（轨道 / 胶囊 / 扫光）的颜色一次算好，绘制路径里不再查主题属性
+        trackColor = if (dark) withAlpha(Color.WHITE, 0.08f) else withAlpha(ink, 0.07f)
+        trackRimColor = if (dark) withAlpha(Color.WHITE, 0.10f) else withAlpha(ink, 0.09f)
+        pillFillColor = if (dark) {
+            withAlpha(Color.WHITE, 0.16f)
+        } else {
+            withAlpha(context.themeColor(R.attr.auAccentSoft), 0.95f)
+        }
+        pillRimColor = if (dark) {
+            withAlpha(Color.WHITE, 0.20f)
+        } else {
+            withAlpha(context.themeColor(R.attr.auAccent), 0.30f)
+        }
+        pillShadowColor = if (dark) withAlpha(Color.BLACK, 0.32f) else withAlpha(Color.BLACK, 0.07f)
+        sweepHighlightAlpha = if (dark) 0.05f else 0.11f
+        sweepShader = null
+
         iconViews.forEachIndexed { index, icon ->
             icon.imageTintList = ColorStateList.valueOf(if (index == selectedIndex) active else idle)
             icon.alpha = 1f
@@ -265,10 +312,7 @@ class BottomNavBar @JvmOverloads constructor(
         labelViews.forEachIndexed { index, label ->
             val selected = index == selectedIndex
             label.setTextColor(if (selected) active else idle)
-            label.typeface = Typeface.create(
-                "sans-serif-medium",
-                if (selected) Typeface.BOLD else Typeface.NORMAL,
-            )
+            label.typeface = if (selected) fontBold else fontMedium
             label.visibility = if (selected) View.VISIBLE else View.GONE
         }
         (0 until row.childCount).forEach { index ->
@@ -291,17 +335,17 @@ class BottomNavBar @JvmOverloads constructor(
     /** 每个 tab 分到的槽位宽度：轨道去掉左右内边距后四等分。 */
     private fun cellWidth(): Float {
         if (items.isEmpty() || width == 0) return 0f
-        val trackWidth = width - 2 * context.dp(TRACK_INSET_X_DP)
+        val trackWidth = width - 2 * trackInsetXPx
         return (trackWidth / items.size).coerceAtLeast(0f)
     }
 
     /** 选中段的宽度：槽位内再留一点内缝，滑动时不会碰到相邻段。 */
     private fun pillWidth(): Float =
-        (cellWidth() - 2 * context.dp(SEG_PAD_DP)).coerceAtLeast(0f)
+        (cellWidth() - 2 * segPadPx).coerceAtLeast(0f)
 
     private fun pillTargetLeft(index: Int): Float {
         if (items.isEmpty() || width == 0) return 0f
-        return context.dp(TRACK_INSET_X_DP) + index * cellWidth() + context.dp(SEG_PAD_DP)
+        return trackInsetXPx + index * cellWidth() + segPadPx
     }
 
     private fun movePill(index: Int, animate: Boolean) {
@@ -333,6 +377,11 @@ class BottomNavBar @JvmOverloads constructor(
         barRect.set(0f, 0f, w.toFloat(), h.toFloat())
         Squircle.path(barRect, barRadius, barPath, cornerExponent)
 
+        // 轨道路径与扫光 shader 都跟宽度/行高绑定，尺寸一变就让下一帧重建
+        trackBuiltTop = Float.NaN
+        trackBuiltBottom = Float.NaN
+        sweepShader = null
+
         // 胶囊的横向位置只取决于宽度。高度变化（播放行出现/消失，切到播放 tab 时就会发生）
         // 不能 snap，否则会把刚启动的切换动画直接打断成瞬移。
         if (w != oldw) pillX.snapTo(pillTargetLeft(selectedIndex))
@@ -351,28 +400,28 @@ class BottomNavBar @JvmOverloads constructor(
     /** 内嵌轨道：比玻璃略深一点的凹槽，把四个 tab 收成一组。 */
     private fun drawTrack(canvas: Canvas) {
         if (items.isEmpty() || width == 0 || row.height == 0) return
-        val insetX = context.dp(TRACK_INSET_X_DP)
-        val insetY = context.dp(TRACK_INSET_Y_DP)
-        val top = row.top + insetY
-        val bottom = row.top + row.height - insetY
+        val top = row.top + trackInsetYPx
+        val bottom = row.top + row.height - trackInsetYPx
         if (bottom <= top) return
-        trackRect.set(insetX, top, width - insetX, bottom)
-        trackPath.reset()
-        trackPath.addRoundRect(trackRect, trackRect.height() / 2f, trackRect.height() / 2f, Path.Direction.CW)
-
-        trackPaint.color = if (dark) {
-            withAlpha(Color.WHITE, 0.08f)
-        } else {
-            withAlpha(context.themeColor(R.attr.auInk), 0.07f)
+        // 轨道只在布局变化时重建一次；胶囊滑动期间路径完全不变
+        if (top != trackBuiltTop || bottom != trackBuiltBottom) {
+            trackBuiltTop = top
+            trackBuiltBottom = bottom
+            trackRect.set(trackInsetXPx, top, width - trackInsetXPx, bottom)
+            trackPath.reset()
+            trackPath.addRoundRect(
+                trackRect,
+                trackRect.height() / 2f,
+                trackRect.height() / 2f,
+                Path.Direction.CW,
+            )
         }
+
+        trackPaint.color = trackColor
         canvas.drawPath(trackPath, trackPaint)
 
-        trackRimPaint.strokeWidth = context.dp(0.8f)
-        trackRimPaint.color = if (dark) {
-            withAlpha(Color.WHITE, 0.10f)
-        } else {
-            withAlpha(context.themeColor(R.attr.auInk), 0.09f)
-        }
+        trackRimPaint.strokeWidth = rimWidthPx
+        trackRimPaint.color = trackRimColor
         canvas.drawPath(trackPath, trackRimPaint)
     }
 
@@ -381,24 +430,32 @@ class BottomNavBar @JvmOverloads constructor(
         if (progress <= 0.001f || progress >= 0.999f) return
         val w = width.toFloat()
         val center = -w * 0.28f + progress * (w * 1.56f)
-        sweepPaint.shader = LinearGradient(
-            center - w * 0.09f,
+        // shader 只建一次，靠局部矩阵平移 —— 每帧不再 new LinearGradient
+        val shader = sweepShader ?: createSweepShader(w).also { sweepShader = it }
+        sweepMatrix.setTranslate(center, 0f)
+        shader.setLocalMatrix(sweepMatrix)
+        sweepPaint.shader = shader
+        canvas.save()
+        canvas.clipPath(barPath)
+        canvas.drawRect(0f, 0f, w, height.toFloat(), sweepPaint)
+        canvas.restore()
+    }
+
+    private fun createSweepShader(w: Float): LinearGradient {
+        val band = w * 0.09f
+        return LinearGradient(
+            -band,
             0f,
-            center + w * 0.09f,
-            height.toFloat(),
+            band,
+            0f,
             intArrayOf(
                 withAlpha(Color.WHITE, 0f),
-                withAlpha(Color.WHITE, if (dark) 0.05f else 0.11f),
+                withAlpha(Color.WHITE, sweepHighlightAlpha),
                 withAlpha(Color.WHITE, 0f),
             ),
             floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP,
         )
-        canvas.save()
-        canvas.clipPath(barPath)
-        canvas.drawRect(0f, 0f, w, height.toFloat(), sweepPaint)
-        canvas.restore()
-        sweepPaint.shader = null
     }
 
     private fun drawPill(canvas: Canvas) {
@@ -409,7 +466,7 @@ class BottomNavBar @JvmOverloads constructor(
         val centerX = pillX.value + pillWidth / 2f
         val centerY = trackRect.centerY()
         val actualWidth = pillWidth * scale
-        val actualHeight = (trackRect.height() - 2 * context.dp(SEG_PAD_DP)) * scale
+        val actualHeight = (trackRect.height() - 2 * segPadPx) * scale
         if (actualWidth <= 0f || actualHeight <= 0f) return
         pillRect.set(
             centerX - actualWidth / 2f,
@@ -421,30 +478,21 @@ class BottomNavBar @JvmOverloads constructor(
         pillPath.addRoundRect(pillRect, actualHeight / 2f, actualHeight / 2f, Path.Direction.CW)
 
         // 一抹很轻的投影，让胶囊从轨道里浮起来
-        pillShadowPaint.color = if (dark) withAlpha(Color.BLACK, 0.32f) else withAlpha(Color.BLACK, 0.07f)
-        val shadowRect = RectF(pillRect)
-        shadowRect.offset(0f, context.dp(1.2f))
-        shadowRect.inset(-context.dp(1f), -context.dp(1f))
+        pillShadowPaint.color = pillShadowColor
+        shadowRect.set(pillRect)
+        shadowRect.offset(0f, shadowOffsetPx)
+        shadowRect.inset(-shadowInsetPx, -shadowInsetPx)
         canvas.save()
         canvas.clipPath(barPath)
         canvas.drawRoundRect(shadowRect, actualHeight / 2f, actualHeight / 2f, pillShadowPaint)
         canvas.restore()
 
         // 选中段用主题的柔和色，和轨道的灰度拉开一层
-        val fill = if (dark) {
-            withAlpha(Color.WHITE, 0.16f)
-        } else {
-            withAlpha(context.themeColor(R.attr.auAccentSoft), 0.95f)
-        }
-        pillPaint.color = fill
+        pillPaint.color = pillFillColor
         canvas.drawPath(pillPath, pillPaint)
 
-        pillRimPaint.strokeWidth = context.dp(0.8f)
-        pillRimPaint.color = if (dark) {
-            withAlpha(Color.WHITE, 0.20f)
-        } else {
-            withAlpha(context.themeColor(R.attr.auAccent), 0.30f)
-        }
+        pillRimPaint.strokeWidth = rimWidthPx
+        pillRimPaint.color = pillRimColor
         canvas.drawPath(pillPath, pillRimPaint)
     }
 

@@ -1287,6 +1287,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cyclePlayMode(): PlayMode? = player.cyclePlayMode()
 
+    /** 长按播放方式按钮弹出的列表里直接选一种。 */
+    fun setPlayMode(mode: PlayMode) = player.setPlayMode(mode)
+
     fun playAt(index: Int) = player.playAt(index)
 
     /*

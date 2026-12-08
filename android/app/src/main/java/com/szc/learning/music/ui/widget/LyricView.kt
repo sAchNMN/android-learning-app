@@ -29,17 +29,18 @@ import kotlin.math.abs
 import kotlin.math.exp
 
 /**
- * 实时滚动歌词。
+ * 实时滚动歌词，两种形态。
  *
- * **跟随模式**：当前行始终停在控件垂直中线，靠 `LinearSmoothScroller` 把目标行推到
- * 上内边距处；上下内边距留成半屏，首尾行也能居中。
+ * **收起态（默认）**：只露出当前句和上下各一句，不能上下拖动；当前句仍随播放自动居中。
+ * 点击歌词任意位置展开。
  *
- * **浏览模式**：用户上下拖动歌词时进入。此时不再自动居中当前行，
- * 停在中线的那一句变成高亮目标，右侧出现一个 ▶；点 ▶ 就从这一句开始播放。
- * 手指离开后几秒无操作，或点了 ▶ / 某一行，自动回到跟随模式。
+ * **展开态**：整块歌词显示当前可视区域能容纳的所有行，可以上下拖动浏览。
+ * 拖动时进入浏览模式：不再自动居中，停在中线的那一句变成高亮目标，右侧出现 ▶；
+ * 点 ▶ 从这一句开始播放，点其他行直接跳转。手指离开后几秒无操作回到跟随模式，
+ * 但仍保持展开。点中线那一句、上下空白处，或切歌时收起。
  *
- * 播放 tab 的页面是竖向 ViewPager2：手指落在歌词上时就禁止父级拦截，
- * 歌词优先吃掉上下拖动；要翻页，从歌词区以外的地方划。
+ * 播放 tab 的页面是竖向 ViewPager2：收起态不拦父级手势，上下划仍然翻页；
+ * 展开态由歌词优先吃掉上下拖动，要翻页从歌词区以外的地方划。
  */
 class LyricView @JvmOverloads constructor(
     context: Context,
@@ -53,11 +54,25 @@ class LyricView @JvmOverloads constructor(
     private val accentColor = context.themeColor(R.attr.auAccent)
     private val lineColor = context.themeColor(R.attr.auOnDark)
 
+    // 这些尺寸在滚动时每帧都会被 refreshAlphas 用到，提前换算一次，别在帧里做 dp 换算
+    private val edgeFadePx = context.dp(EDGE_FADE_DP)
+    private val lineHeightPx = context.dp(LINE_HEIGHT_DP)
+    private val sidePadPx = context.dp(SIDE_PAD_DP).toInt()
+    private val indicatorRadiusPx = context.dp(INDICATOR_RADIUS_DP)
+    private val indicatorInsetPx = context.dp(INDICATOR_INSET_DP)
+    private val indicatorHitSlopPx = context.dp(INDICATOR_RADIUS_DP + 10f)
+
     private val lines = ArrayList<LyricLine>()
     private var timed = false
     private var placeholder: CharSequence = ""
     private var activeIndex = -1
     private var currentSheet: LyricSheet? = null
+
+    // ---------------------------------------------------------------- 收起 / 展开
+    private var expanded = false
+    /** 0 = 收起（只留三句），1 = 展开（整块可见）。动画过渡，亮度曲线与行可见性都用它。 */
+    private var expandedMix = 0f
+    private var expandAnimator: ValueAnimator? = null
 
     // ---------------------------------------------------------------- 浏览模式
     private var browsing = false
@@ -85,7 +100,14 @@ class LyricView @JvmOverloads constructor(
             override fun onDown(e: MotionEvent): Boolean = true
 
             override fun onSingleTapUp(e: MotionEvent): Boolean {
-                if (browsing && timed && hitIndicator(e.x, e.y)) {
+                if (lines.isEmpty()) return false
+                // 收起态：点哪里都是展开，不做 seek
+                if (!expanded) {
+                    performClick()
+                    expand()
+                    return true
+                }
+                if (timed && browsing && hitIndicator(e.x, e.y)) {
                     val jumpTo = targetIndex
                     lines.getOrNull(jumpTo)?.let { line ->
                         performClick()
@@ -94,12 +116,23 @@ class LyricView @JvmOverloads constructor(
                     }
                     return true
                 }
-                val child = findChildViewUnder(e.x, e.y) ?: return false
-                val position = getChildAdapterPosition(child)
-                val line = lines.getOrNull(position) ?: return false
+                val child = findChildViewUnder(e.x, e.y)
+                val tapped = if (child == null) {
+                    RecyclerView.NO_POSITION
+                } else {
+                    getChildAdapterPosition(child)
+                }
+                // 点上下空白处：收起。跟随中点中线那一句也收起 —— 它就是正在播放的行，
+                // 对它 seek 没有意义，用作「收起」不会损失操作。
+                if (tapped == RecyclerView.NO_POSITION || (!browsing && tapped == positionAtCenter())) {
+                    performClick()
+                    collapse()
+                    return true
+                }
+                val line = lines.getOrNull(tapped) ?: return false
                 performClick()
                 onLineClick?.invoke(line)
-                if (browsing) leaveBrowsing(jumpTo = position)
+                if (browsing) leaveBrowsing(jumpTo = tapped)
                 return true
             }
         },
@@ -114,7 +147,7 @@ class LyricView @JvmOverloads constructor(
         itemAnimator = null
         isFocusable = false
         // 左右留出 ▶ 的位置，两侧对称，歌词文字不会压到按钮
-        setPadding(context.dp(SIDE_PAD_DP).toInt(), 0, context.dp(SIDE_PAD_DP).toInt(), 0)
+        setPadding(sidePadPx, 0, sidePadPx, 0)
 
         addOnScrollListener(
             object : OnScrollListener() {
@@ -162,21 +195,23 @@ class LyricView @JvmOverloads constructor(
             val h = getChildAt(i).height
             if (h > 0 && (unit == 0 || h < unit)) unit = h
         }
-        if (unit <= 0) unit = context.dp(LINE_HEIGHT_DP).toInt().coerceAtLeast(1)
+        if (unit <= 0) unit = lineHeightPx.toInt().coerceAtLeast(1)
 
         for (i in 0 until childCount) {
             val child = getChildAt(i)
             val holder = getChildViewHolder(child) as? LineHolder ?: continue
             var alpha = alphaFor(child, mid, unit)
+            val position = getChildAdapterPosition(child)
             // 播放行是「高亮」，跳转过渡期它可能还没滚到中线，别让它当场暗下去
             // （但仍受边缘淡出约束：滚出控件的行一定要消失）
-            val isActive = !browsing && getChildAdapterPosition(child) == activeIndex
+            val isActive = !browsing && position == activeIndex
             if (isActive) {
-                val edge = context.dp(EDGE_FADE_DP)
                 val centerY = child.top + child.height / 2f
-                val edgeFactor = (minOf(centerY, height - centerY) / edge).coerceIn(0f, 1f)
+                val edgeFactor = (minOf(centerY, height - centerY) / edgeFadePx).coerceIn(0f, 1f)
                 alpha = maxOf(alpha, ACTIVE_MIN_ALPHA * edgeFactor)
             }
+            // 收起态只留当前句上下各一句，其余行随展开进度淡入
+            alpha *= revealFor(position)
             holder.applyAlpha(alpha)
             // 缩放跟着同一个「距中线几行」的连续量走：一行 0.94，再远就不继续缩，
             // 否则远处的行会缩成看不清的小字。当前行恒定 1，避免高亮行在滚动中被压小。
@@ -187,10 +222,28 @@ class LyricView @JvmOverloads constructor(
     }
 
     /**
+     * 收起态下这一行该不该露出来：正常情况下显示当前句上下各一句；
+     * 开头 / 结尾凑不满三句时，用后面的 / 前面的句子补齐，始终是连续三句。
+     * 还没开始播（当前行未知）时先露出开头三句。展开后全部可见。
+     * 用适配器位置而不是像素距离判断，自动滚动途中也不会把当前句闪没。
+     */
+    private fun revealFor(position: Int): Float {
+        if (expandedMix >= 1f || position == RecyclerView.NO_POSITION) return 1f
+        if (activeIndex < 0) return if (position in 0..2) 1f else expandedMix
+        val from = when {
+            activeIndex <= 0 -> 0
+            activeIndex >= lines.lastIndex -> (lines.lastIndex - 2).coerceAtLeast(0)
+            else -> activeIndex - 1
+        }
+        val until = (from + 2).coerceAtMost(lines.lastIndex)
+        return if (position in from..until) 1f else expandedMix
+    }
+
+    /**
      * 一行该有多亮，三层规则：
-     * 1. **焦点衰减**：距中线 d 行，跟随模式按 e^(-0.7d) 快速淡出（聚焦当前句）；
-     *    浏览模式换成缓衰减并抬高底线（要读得清才能选），两种曲线按 [indicatorAlpha] 平滑混合，
-     *    进出浏览模式时亮度是渐变而不是跳变。
+     * 1. **焦点衰减**：距中线 d 行，收起态按 e^(-0.7d) 快速淡出（聚焦当前句）；
+     *    展开态换成缓衰减并抬高底线（要读得清才能选），两种曲线按 [expandedMix] 平滑混合，
+     *    展开 / 收起时亮度是渐变而不是跳变。
      * 2. **边缘淡出**：行中心靠近控件上下沿 [EDGE_FADE_DP] 内时再乘一个 0~1 的系数，
      *    文字是被「溶掉」而不是被裁边切掉。
      * 3. 低于 [HIDE_BELOW] 的行由 [LineHolder.applyAlpha] 直接标为不可见，不再参与绘制。
@@ -200,16 +253,15 @@ class LyricView @JvmOverloads constructor(
         val rows = abs(centerY - mid) / unit
         val follow = FOLLOW_MIN_ALPHA + (1f - FOLLOW_MIN_ALPHA) * exp(-FOLLOW_RATE * rows)
         val browse = BROWSE_MIN_ALPHA + (1f - BROWSE_MIN_ALPHA) * exp(-BROWSE_RATE * rows)
-        val focus = follow + (browse - follow) * indicatorAlpha
-        val edge = context.dp(EDGE_FADE_DP)
+        val focus = follow + (browse - follow) * expandedMix
         val fromEdge = minOf(centerY, height - centerY)
-        val edgeFactor = (fromEdge / edge).coerceIn(0f, 1f)
+        val edgeFactor = (fromEdge / edgeFadePx).coerceIn(0f, 1f)
         return focus * edgeFactor
     }
 
     /** 上下各留半屏，任何一行都能滚到中线。 */
     private fun applyCenterPadding() {
-        val pad = ((height - context.dp(LINE_HEIGHT_DP)) / 2f).toInt().coerceAtLeast(0)
+        val pad = ((height - lineHeightPx) / 2f).toInt().coerceAtLeast(0)
         if (paddingTop != pad || paddingBottom != pad) {
             setPadding(paddingLeft, pad, paddingRight, pad)
         }
@@ -373,7 +425,7 @@ class LyricView @JvmOverloads constructor(
             if (position == RecyclerView.NO_POSITION || position == activeIndex) continue
             return child.height
         }
-        return context.dp(LINE_HEIGHT_DP).toInt().coerceAtLeast(1)
+        return lineHeightPx.toInt().coerceAtLeast(1)
     }
 
     /**
@@ -396,7 +448,7 @@ class LyricView @JvmOverloads constructor(
             onFinished?.invoke()
             return
         }
-        val unit = context.dp(LINE_HEIGHT_DP)
+        val unit = lineHeightPx
         val rows = (abs(distance) / unit).coerceAtMost(rowsCap)
         var applied = 0
         var cancelled = false
@@ -448,6 +500,45 @@ class LyricView @JvmOverloads constructor(
         refreshAlphas()
     }
 
+    // ---------------------------------------------------------------- 收起 / 展开
+
+    private fun expand() {
+        if (expanded) return
+        expanded = true
+        animateExpansion(1f)
+    }
+
+    /**
+     * 收起回三句。浏览中先回到跟随，免得收起后停在中间某一句上。
+     * 中线那句与上下空白处都可以触发。
+     */
+    private fun collapse() {
+        if (!expanded) return
+        if (browsing) leaveBrowsing()
+        expanded = false
+        animateExpansion(0f)
+    }
+
+    private fun animateExpansion(to: Float) {
+        expandAnimator?.cancel()
+        expandAnimator = ValueAnimator.ofFloat(expandedMix, to).apply {
+            duration = EXPAND_FADE_MS
+            addUpdateListener {
+                expandedMix = it.animatedValue as Float
+                // 亮度曲线与行可见性都跟着它走，逐帧重算
+                refreshAlphas()
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    /** 当前停在中线的那一行，用于「点中线收起」判断。 */
+    private fun positionAtCenter(): Int {
+        val child = findChildViewUnder(width / 2f, height / 2f) ?: return RecyclerView.NO_POSITION
+        return getChildAdapterPosition(child)
+    }
+
     // ---------------------------------------------------------------- 浏览模式
 
     private fun enterBrowsing() {
@@ -492,21 +583,23 @@ class LyricView @JvmOverloads constructor(
         }
     }
 
-    /** 换歌 / 换歌词时直接清掉浏览状态，不做动画。 */
+    /** 换歌 / 换歌词时直接清掉浏览与展开状态，不做动画。 */
     private fun resetBrowsing() {
         removeCallbacks(exitBrowsing)
         staleIndex = -1
         browsing = false
         targetIndex = -1
         indicatorAnimator?.cancel()
+        expandAnimator?.cancel()
         cancelScrollAnimation()
         indicatorAlpha = 0f
+        expanded = false
+        expandedMix = 0f
     }
 
     /** 当前停在中线的那一行就是跳转目标。 */
     private fun updateTarget() {
-        val child = findChildViewUnder(width / 2f, height / 2f) ?: return
-        val index = getChildAdapterPosition(child)
+        val index = positionAtCenter()
         if (index == RecyclerView.NO_POSITION || index == targetIndex) return
         targetIndex = index
         refreshVisibleStyles()
@@ -518,21 +611,18 @@ class LyricView @JvmOverloads constructor(
             duration = INDICATOR_FADE_MS
             addUpdateListener {
                 indicatorAlpha = it.animatedValue as Float
-                // 亮度曲线跟它混合，进出浏览模式时整体平滑过渡
-                refreshAlphas()
                 invalidate()
             }
             start()
         }
     }
 
-    private fun indicatorCenterX(): Float = width - context.dp(INDICATOR_INSET_DP)
+    private fun indicatorCenterX(): Float = width - indicatorInsetPx
 
     private fun hitIndicator(x: Float, y: Float): Boolean {
-        val slop = context.dp(INDICATOR_RADIUS_DP + 10f)
         val dx = x - indicatorCenterX()
         val dy = y - height / 2f
-        return dx * dx + dy * dy <= slop * slop
+        return dx * dx + dy * dy <= indicatorHitSlopPx * indicatorHitSlopPx
     }
 
     /** 中线右侧的 ▶：半透明圆盘 + 白色三角，只在浏览模式出现。 */
@@ -541,7 +631,7 @@ class LyricView @JvmOverloads constructor(
         if (indicatorAlpha <= 0.01f || !timed) return
         val cx = indicatorCenterX()
         val cy = height / 2f
-        val radius = context.dp(INDICATOR_RADIUS_DP)
+        val radius = indicatorRadiusPx
 
         indicatorPaint.style = Paint.Style.FILL
         indicatorPaint.color = withAlpha(Color.WHITE, 0.18f * indicatorAlpha)
@@ -562,11 +652,16 @@ class LyricView @JvmOverloads constructor(
     @Suppress("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) cancelScrollAnimation()
+        taps.onTouchEvent(e)
+        if (!expanded) {
+            // 收起态：歌词不滚，也不拦父级手势（播放 tab 里上下划仍然翻页），只识别点击展开。
+            // 不调用 super，RecyclerView 就不会把拖动当成滚动。
+            return true
+        }
         if (e.actionMasked == MotionEvent.ACTION_DOWN && lines.isNotEmpty()) {
-            // 歌词要自己吃上下拖动：不让父级竖向 ViewPager2 抢去翻页
+            // 展开态：歌词要自己吃上下拖动，不让父级竖向 ViewPager2 抢去翻页
             parent?.requestDisallowInterceptTouchEvent(true)
         }
-        taps.onTouchEvent(e)
         super.onTouchEvent(e)
         return true
     }
@@ -574,6 +669,7 @@ class LyricView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         removeCallbacks(exitBrowsing)
         indicatorAnimator?.cancel()
+        expandAnimator?.cancel()
         cancelScrollAnimation()
         super.onDetachedFromWindow()
     }
@@ -682,6 +778,9 @@ class LyricView @JvmOverloads constructor(
         /** 浏览模式：缓衰减 + 抬高底线，保证能读。 */
         const val BROWSE_MIN_ALPHA = 0.30f
         const val BROWSE_RATE = 0.30f
+
+        /** 收起 / 展开的淡入淡出时长。 */
+        const val EXPAND_FADE_MS = 220L
 
         /** 行中心离控件上下沿多近时开始淡出。 */
         const val EDGE_FADE_DP = 56f

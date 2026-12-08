@@ -36,6 +36,13 @@ class UnderlineTabs @JvmOverloads constructor(
     private var animator: ValueAnimator? = null
     private var indicatorLeft = 0f
 
+    // 指示器滑动时每帧都会用到这些尺寸，提前换算；字体也复用同一份
+    private val indicatorWidthPx = context.dp(20f)
+    private val indicatorHeightPx = context.dp(3f)
+    private val indicatorBottomInsetPx = context.dp(1f)
+    private val fontBold = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    private val fontNormal = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+
     init {
         row.orientation = LinearLayout.HORIZONTAL
         addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -43,7 +50,7 @@ class UnderlineTabs @JvmOverloads constructor(
             cornerRadius = context.dp(2f)
             setColor(context.themeColor(R.attr.auAccent))
         }
-        addView(indicator, LayoutParams(context.dp(20f).toInt(), context.dp(3f).toInt()))
+        addView(indicator, LayoutParams(indicatorWidthPx.toInt(), indicatorHeightPx.toInt()))
     }
 
     fun setItems(items: List<String>) {
@@ -81,17 +88,14 @@ class UnderlineTabs @JvmOverloads constructor(
             label.setTextColor(
                 context.themeColor(if (selected) R.attr.auInk else R.attr.auInkSecondary),
             )
-            label.typeface = Typeface.create(
-                "sans-serif-medium",
-                if (selected) Typeface.BOLD else Typeface.NORMAL,
-            )
+            label.typeface = if (selected) fontBold else fontNormal
         }
     }
 
     private fun moveIndicator(index: Int, animate: Boolean) {
         if (labels.isEmpty() || width == 0) return
         val itemWidth = width.toFloat() / labels.size
-        val target = index * itemWidth + (itemWidth - context.dp(20f)) / 2f
+        val target = index * itemWidth + (itemWidth - indicatorWidthPx) / 2f
         if (!animate) {
             animator?.cancel()
             indicatorLeft = target
@@ -114,7 +118,7 @@ class UnderlineTabs @JvmOverloads constructor(
 
     private fun applyIndicator() {
         indicator.translationX = indicatorLeft
-        indicator.translationY = height - context.dp(1f) - context.dp(3f)
+        indicator.translationY = height - indicatorBottomInsetPx - indicatorHeightPx
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

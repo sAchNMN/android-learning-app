@@ -2,8 +2,10 @@ package com.szc.learning.music.ui.library
 
 import android.os.Bundle
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.core.widget.doAfterTextChanged
@@ -19,6 +21,7 @@ import com.szc.learning.core.common.music.MusicTrack
 import com.szc.learning.core.common.toast
 import com.szc.learning.databinding.FragmentLibraryBinding
 import com.szc.learning.music.ui.MusicViewModel
+import com.szc.learning.music.ui.motion.Motion
 import com.szc.learning.music.ui.track.GroupAdapter
 import com.szc.learning.music.ui.track.TrackAdapter
 import com.szc.learning.music.ui.track.TrackGroup
@@ -58,6 +61,9 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
     /** 上一次渲染出的可见曲目：点击播放时直接用它，避免再过滤一遍整库。 */
     private var lastVisible: List<MusicTrack> = emptyList()
     private var renderJob: Job? = null
+
+    /** 上次真正落到列表上的分类：用来判断要不要播一次切换入场。 */
+    private var shownMode: Mode? = null
 
     private val trackAdapter = TrackAdapter { index ->
         val tracks = lastVisible
@@ -159,6 +165,9 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
         val keyword = query
         val currentMode = mode
         val currentSort = sort
+        // 列表从隐藏变可见、或换了分类时播一次入场；同一分类下搜索/收藏刷新不重播，避免打字时闪
+        val listWasVisible = binding.localList.visibility == View.VISIBLE
+        val modeChanged = shownMode != currentMode
         val labels = GroupLabels(
             unknownArtist = getString(R.string.player_unknown_artist),
             unknownAlbum = getString(R.string.player_unknown_album),
@@ -205,6 +214,37 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
                 }
                 groupAdapter.submitList(groups)
             }
+            shownMode = currentMode
+            if (modeChanged || !listWasVisible) revealList()
+        }
+    }
+
+    /**
+     * 列表入场：整块从下方 8dp 滑入 + 淡入，200ms 落定。
+     *
+     * 只对一个稳定 View（RecyclerView 自己）做属性动画，不给行挂 animator ——
+     * 行是会被复用重绑的 ViewHolder，动画中途被打断会把 alpha 留在半透明态。
+     */
+    private fun revealList() {
+        val list = binding.localList
+        if (list.visibility != View.VISIBLE) return
+        list.animate().cancel()
+        if (Motion.animationsDisabled(requireContext())) {
+            list.alpha = 1f
+            list.translationY = 0f
+            return
+        }
+        list.alpha = 0f
+        list.translationY = resources.displayMetrics.density * LIST_ENTER_DISTANCE_DP
+        // 等列表真正排版完再起动画，否则第一帧就跑到中段，看起来像直接跳出来
+        list.doOnPreDraw {
+            if (_binding == null || list.visibility != View.VISIBLE) return@doOnPreDraw
+            list.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(LIST_ENTER_DURATION_MS)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .start()
         }
     }
 
@@ -313,5 +353,11 @@ class LibraryFragment : Fragment(R.layout.fragment_library) {
     override fun onDestroyView() {
         _binding = null
         super.onDestroyView()
+    }
+
+    private companion object {
+        /** 列表入场：位移距离（dp）与落定时长。 */
+        const val LIST_ENTER_DISTANCE_DP = 8f
+        const val LIST_ENTER_DURATION_MS = 200L
     }
 }

@@ -3,6 +3,7 @@ package com.szc.learning.music.ui.widget
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -56,6 +57,13 @@ class ShimmerSkeletonView @JvmOverloads constructor(
     private var phase = 0f
     private var animating = false
     private var startedAt = 0L
+
+    // 流光每帧都在动，但渐变本身只跟宽度有关：建一次，靠局部矩阵平移。
+    // 不缓存的话，骨架屏显示期间每秒会 new 60 个 LinearGradient。
+    private var shineShader: LinearGradient? = null
+    private var shineShaderWidth = -1
+    private val shineMatrix = Matrix()
+
     private val shimmerLoop = object : Runnable {
         override fun run() {
             if (!animating || !isAttachedToWindow) return
@@ -99,10 +107,23 @@ class ShimmerSkeletonView @JvmOverloads constructor(
         val w = width.toFloat().coerceAtLeast(1f)
         val band = w * 0.34f
         val center = -band + phase * (w + band * 2f)
-        shinePaint.shader = LinearGradient(
-            center - band,
+        val shader = shineShaderFor(w, band)
+        shineMatrix.setTranslate(center, 0f)
+        shader.setLocalMatrix(shineMatrix)
+        shinePaint.shader = shader
+        for (block in blocks) {
+            canvas.drawPath(block.path, shinePaint)
+        }
+    }
+
+    /** 宽度不变的流光渐变只建一次；换宽度（转屏 / 布局变化）才重建。 */
+    private fun shineShaderFor(w: Float, band: Float): LinearGradient {
+        val widthPx = w.toInt()
+        shineShader?.let { if (shineShaderWidth == widthPx) return it }
+        val shader = LinearGradient(
+            -band,
             0f,
-            center + band,
+            band,
             0f,
             intArrayOf(
                 withAlpha(0xFFFFFFFF.toInt(), 0f),
@@ -113,10 +134,9 @@ class ShimmerSkeletonView @JvmOverloads constructor(
             floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP,
         )
-        for (block in blocks) {
-            canvas.drawPath(block.path, shinePaint)
-        }
-        shinePaint.shader = null
+        shineShader = shader
+        shineShaderWidth = widthPx
+        return shader
     }
 
     // ---------------------------------------------------------------- 结构

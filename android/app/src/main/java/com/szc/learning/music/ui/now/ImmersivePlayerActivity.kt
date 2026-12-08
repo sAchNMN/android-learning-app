@@ -38,6 +38,7 @@ import com.szc.learning.music.ui.common.bindArt
 import com.szc.learning.music.ui.common.bindBackdropArt
 import com.szc.learning.music.ui.common.iconRes
 import com.szc.learning.music.ui.common.labelRes
+import com.szc.learning.music.ui.common.showPlayModePopup
 import com.szc.learning.music.ui.common.showQueueSheet
 import com.szc.learning.music.ui.motion.Motion
 import com.szc.learning.music.ui.motion.installSpringPress
@@ -72,6 +73,17 @@ class ImmersivePlayerActivity : AppCompatActivity() {
     private var renderedPlaying: Boolean? = null
     private var renderedMode: PlayMode? = null
     private var backdropAnimator: ValueAnimator? = null
+
+    /**
+     * 已写进界面的文字对应的数据。
+     *
+     * 播放状态和进度都会反复到达，但格式化后的时间一秒才变一次；
+     * 每次都 setText 会让 TextView 白白重绘/重排。按显示内容缓存，只有真变了才写。
+     */
+    private var renderedTitle: String? = null
+    private var renderedArtist: String? = null
+    private var renderedDurationMs = Long.MIN_VALUE
+    private var renderedPositionKey = Long.MIN_VALUE
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ThemeManager.applyPalette(this)
@@ -116,6 +128,12 @@ class ImmersivePlayerActivity : AppCompatActivity() {
         binding.immersiveMode.setOnClickListener {
             val mode = viewModel.cyclePlayMode() ?: return@setOnClickListener
             toast(mode.labelRes, mode.iconRes)
+        }
+        binding.immersiveMode.setOnLongClickListener {
+            showPlayModePopup(this, binding.immersiveMode, viewModel) { mode ->
+                toast(mode.labelRes, mode.iconRes)
+            }
+            true
         }
         binding.immersiveFavorite.setOnClickListener {
             currentTrack?.let { toggleFavorite(it) }
@@ -245,11 +263,19 @@ class ImmersivePlayerActivity : AppCompatActivity() {
         if (changed) loadLyric(track)
 
         durationMs = state.durationMs
-        binding.immersiveTitle.text = track.title
-        binding.immersiveArtist.text = track.artist.ifBlank {
-            getString(R.string.player_unknown_artist)
+        if (renderedTitle != track.title) {
+            renderedTitle = track.title
+            binding.immersiveTitle.text = track.title
         }
-        binding.immersiveDuration.text = formatDuration(state.durationMs)
+        val artistText = track.artist.ifBlank { getString(R.string.player_unknown_artist) }
+        if (renderedArtist != artistText) {
+            renderedArtist = artistText
+            binding.immersiveArtist.text = artistText
+        }
+        if (renderedDurationMs != state.durationMs) {
+            renderedDurationMs = state.durationMs
+            binding.immersiveDuration.text = formatDuration(state.durationMs)
+        }
 
         if (renderedPlaying != state.isPlaying) {
             renderedPlaying = state.isPlaying
@@ -285,7 +311,12 @@ class ImmersivePlayerActivity : AppCompatActivity() {
     }
 
     private fun renderPosition(positionMs: Long) {
-        binding.immersivePosition.text = formatDuration(positionMs)
+        // 秒数相同显示就相同；0ms 单独算一档（它会显示 --:--）
+        val key = if (positionMs <= 0L) -1L else positionMs / 1000L
+        if (key != renderedPositionKey) {
+            renderedPositionKey = key
+            binding.immersivePosition.text = formatDuration(positionMs)
+        }
         if (!binding.immersiveSeek.isSeeking) {
             binding.immersiveSeek.progress = if (durationMs > 0L) {
                 (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)

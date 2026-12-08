@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="默认专辑封面">
+  <title>默认专辑封面 / Cover placeholder</title>
+  <desc>无封面曲目使用的通用占位图：柔和冷白底 + 黑胶唱片。背景层可整段删除，得到透明底版本。</desc>
+
+  <defs>
+    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1024" y2="1024">
+      <stop offset="0" stop-color="#F8F7FC"/>
+      <stop offset="0.52" stop-color="#F2F2F9"/>
+      <stop offset="1" stop-color="#E7EEF8"/>
+    </linearGradient>
+
+    <radialGradient id="disc" gradientUnits="userSpaceOnUse" cx="430" cy="360" r="620">
+      <stop offset="0" stop-color="#353842"/>
+      <stop offset="0.5" stop-color="#24262D"/>
+      <stop offset="1" stop-color="#141519"/>
+    </radialGradient>
+
+    <linearGradient id="label" gradientUnits="userSpaceOnUse" x1="512" y1="400" x2="512" y2="592">
+      <stop offset="0" stop-color="#D9C8F8"/>
+      <stop offset="1" stop-color="#A8C9F7"/>
+    </linearGradient>
+
+    <radialGradient id="sheen" gradientUnits="userSpaceOnUse" cx="395" cy="345" r="380">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+
+    <clipPath id="discClip">
+      <circle cx="512" cy="496" r="300"/>
+    </clipPath>
+  </defs>
+
+  <!-- 背景层：需要透明底时删除这一行 -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+
+  <!-- 落地阴影：三层低透明度椭圆叠出柔和过渡（矢量不支持模糊滤镜） -->
+  <ellipse cx="512" cy="824" rx="292" ry="28" fill="#0B0E16" fill-opacity="0.055"/>
+  <ellipse cx="512" cy="824" rx="336" ry="38" fill="#0B0E16" fill-opacity="0.05"/>
+  <ellipse cx="512" cy="824" rx="384" ry="50" fill="#0B0E16" fill-opacity="0.035"/>
+
+  <!-- 唱片本体 -->
+  <circle cx="512" cy="496" r="300" fill="url(#disc)"/>
+
+  <g clip-path="url(#discClip)">
+    <!-- 盘面纹路 -->
+    <circle cx="512" cy="496" r="272" fill="none" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="2"/>
+    <circle cx="512" cy="496" r="246" fill="none" stroke="#FFFFFF" stroke-opacity="0.045" stroke-width="2"/>
+    <circle cx="512" cy="496" r="220" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="2"/>
+    <circle cx="512" cy="496" r="194" fill="none" stroke="#FFFFFF" stroke-opacity="0.04" stroke-width="2"/>
+    <circle cx="512" cy="496" r="168" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="2"/>
+    <circle cx="512" cy="496" r="142" fill="none" stroke="#FFFFFF" stroke-opacity="0.045" stroke-width="2"/>
+    <circle cx="512" cy="496" r="120" fill="none" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="2"/>
+    <!-- 深色细纹，增加密度感 -->
+    <circle cx="512" cy="496" r="259" fill="none" stroke="#000000" stroke-opacity="0.16" stroke-width="1.5"/>
+    <circle cx="512" cy="496" r="207" fill="none" stroke="#000000" stroke-opacity="0.16" stroke-width="1.5"/>
+    <circle cx="512" cy="496" r="155" fill="none" stroke="#000000" stroke-opacity="0.16" stroke-width="1.5"/>
+    <!-- 左上柔光 -->
+    <circle cx="395" cy="345" r="380" fill="url(#sheen)"/>
+  </g>
+
+  <!-- 外沿压线，让盘面和背景分开 -->
+  <circle cx="512" cy="496" r="300" fill="none" stroke="#0A0B0F" stroke-opacity="0.35" stroke-width="2.5"/>
+
+  <!-- 中心标签 -->
+  <circle cx="512" cy="496" r="96" fill="url(#label)"/>
+  <circle cx="512" cy="496" r="96" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="2"/>
+  <circle cx="512" cy="496" r="10" fill="#15161B"/>
+</svg>
