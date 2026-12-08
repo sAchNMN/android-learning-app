@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  大尺寸占位图（矢量版），源文件见 docs/brand/cover-placeholder.svg。
+
+  只在播放页 / 沉浸页的大封面上使用（屏幕内最多一两张，静态内容），
+  不占 1024 位图的 4MB 内存，任意屏幕密度都不会糊。
+  列表和旋转的小封面仍用 256/640 位图，避免每帧重放矢量路径。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+
+    <!-- 背景：冷白到淡灰蓝的对角渐变 -->
+    <path android:pathData="M0,0h1024v1024h-1024z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="1024"
+                android:endY="1024">
+                <item android:offset="0" android:color="#FFF8F7FC" />
+                <item android:offset="0.52" android:color="#FFF2F2F9" />
+                <item android:offset="1" android:color="#FFE7EEF8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 落地阴影：三层低透明度椭圆叠出柔和过渡（矢量不支持模糊滤镜） -->
+    <path
+        android:fillColor="#0E0B0E16"
+        android:pathData="M220,824a292,28 0 1,0 584,0a292,28 0 1,0 -584,0z" />
+    <path
+        android:fillColor="#0D0B0E16"
+        android:pathData="M176,824a336,38 0 1,0 672,0a336,38 0 1,0 -672,0z" />
+    <path
+        android:fillColor="#090B0E16"
+        android:pathData="M128,824a384,50 0 1,0 768,0a384,50 0 1,0 -768,0z" />
+
+    <!-- 唱片本体 -->
+    <path android:pathData="M212,496a300,300 0 1,0 600,0a300,300 0 1,0 -600,0z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="430"
+                android:centerY="360"
+                android:gradientRadius="620">
+                <item android:offset="0" android:color="#FF353842" />
+                <item android:offset="0.5" android:color="#FF24262D" />
+                <item android:offset="1" android:color="#FF141519" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <group>
+        <clip-path android:pathData="M212,496a300,300 0 1,0 600,0a300,300 0 1,0 -600,0z" />
+
+        <!-- 盘面纹路 -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#0FFFFFFF"
+            android:strokeWidth="2"
+            android:pathData="M240,496a272,272 0 1,0 544,0a272,272 0 1,0 -544,0z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#0BFFFFFF"
+            android:strokeWidth="2"
+            android:pathData="M266,496a246,246 0 1,0 492,0a246,246 0 1,0 -492,0z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#12FFFFFF"
+            android:strokeWidth="2"
+            android:pathData="M292,496a220,220 0 1,0 440,0a220,220 0 1,0 -440,0z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#0AFFFFFF"
+            android:strokeWidth="2"
+            android:pathData="M318,496a194,194 0 1,0 388,0a194,194 0 1,0 -388,0z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#12FFFFFF"
+            android:strokeWidth="2"
+            android:pathData="M344,496a168,168 0 1,0 336,0a168,168 0 1,0 -336,0z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#0BFFFFFF"
+            android:strokeWidth="2"
+            android:pathData="M370,496a142,142 0 1,0 284,0a142,142 0 1,0 -284,0z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#0FFFFFFF"
+            android:strokeWidth="2"
+            android:pathData="M392,496a120,120 0 1,0 240,0a120,120 0 1,0 -240,0z" />
+
+        <!-- 深色细纹，增加密度感 -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#29000000"
+            android:strokeWidth="1.5"
+            android:pathData="M253,496a259,259 0 1,0 518,0a259,259 0 1,0 -518,0z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#29000000"
+            android:strokeWidth="1.5"
+            android:pathData="M305,496a207,207 0 1,0 414,0a207,207 0 1,0 -414,0z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#29000000"
+            android:strokeWidth="1.5"
+            android:pathData="M357,496a155,155 0 1,0 310,0a155,155 0 1,0 -310,0z" />
+
+        <!-- 左上柔光 -->
+        <path android:pathData="M15,345a380,380 0 1,0 760,0a380,380 0 1,0 -760,0z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="radial"
+                    android:centerX="395"
+                    android:centerY="345"
+                    android:gradientRadius="380">
+                    <item android:offset="0" android:color="#24FFFFFF" />
+                    <item android:offset="0.55" android:color="#0DFFFFFF" />
+                    <item android:offset="1" android:color="#00FFFFFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+
+    <!-- 外沿压线，让盘面和背景分开 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#590A0B0F"
+        android:strokeWidth="2.5"
+        android:pathData="M212,496a300,300 0 1,0 600,0a300,300 0 1,0 -600,0z" />
+
+    <!-- 中心标签 -->
+    <path android:pathData="M416,496a96,96 0 1,0 192,0a96,96 0 1,0 -192,0z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="512"
+                android:startY="400"
+                android:endX="512"
+                android:endY="592">
+                <item android:offset="0" android:color="#FFD9C8F8" />
+                <item android:offset="1" android:color="#FFA8C9F7" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#24FFFFFF"
+        android:strokeWidth="2"
+        android:pathData="M416,496a96,96 0 1,0 192,0a96,96 0 1,0 -192,0z" />
+
+    <!-- 轴心孔 -->
+    <path
+        android:fillColor="#FF15161B"
+        android:pathData="M502,496a10,10 0 1,0 20,0a10,10 0 1,0 -20,0z" />
+</vector>

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.RoundedCorner
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -38,7 +39,6 @@ import com.szc.learning.music.ui.player.PlayerFragment
 import com.szc.learning.music.ui.recommend.RecommendFragment
 import com.szc.learning.music.ui.widget.BottomNavBar
 import kotlinx.coroutines.launch
-import kotlin.math.max
 
 /**
  * 主页面：四个 tab + 常驻迷你播放器。
@@ -172,6 +172,8 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         // 从正在播放/搜索页回来时，主题/材质可能被改过，面板重画一次
         binding.tabBar.invalidateGlass()
+        // 窗口 insets 在个别启动路径下会晚到，回来后补一次屏幕圆角
+        binding.tabBar.setDisplayCornerRadiusPx(displayCornerRadiusPx())
     }
 
     // ---------------------------------------------------------------- 布局
@@ -189,15 +191,46 @@ class MainActivity : AppCompatActivity() {
             insetBottom = bars.bottom
             insetIme = ime
             layoutInsets()
+            // 导航上沿跟随设备屏幕圆角；拿不到就是直角
+            binding.tabBar.setDisplayCornerRadiusPx(displayCornerRadiusPx())
             insets
         }
+    }
+
+    /**
+     * 设备屏幕圆角（px）。Android 12（API 31）起系统才通过窗口 insets 上报；
+     * 更老的系统或没有上报的设备返回 0，导航就按直角画。
+     * 优先取底部两角（导航贴着屏幕底部），没有再看上面两角。
+     */
+    private fun displayCornerRadiusPx(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 0
+        val insets = binding.root.rootWindowInsets ?: return 0
+        val positions = intArrayOf(
+            RoundedCorner.POSITION_BOTTOM_LEFT,
+            RoundedCorner.POSITION_BOTTOM_RIGHT,
+            RoundedCorner.POSITION_TOP_LEFT,
+            RoundedCorner.POSITION_TOP_RIGHT,
+        )
+        for (position in positions) {
+            val radius = insets.getRoundedCorner(position)?.radius ?: 0
+            if (radius > 0) return radius
+        }
+        return 0
     }
 
     private fun layoutInsets() {
         // tabContainer 不再整体下移：这样内容才能入侵状态栏区域。
         // 顶部渐隐层负责状态栏图标的可读性，页面自己用 paddingTop 避开状态栏。
-        val extra = (10 * resources.displayMetrics.density).toInt()
-        binding.dock.updatePadding(bottom = max(insetBottom, insetIme) + extra)
+        //
+        // 底部导航是托底的：玻璃铺到屏幕最下缘，手势条区域由面板自身的 padding 让出来。
+        // 键盘弹出时把整块抬到键盘上沿，这时面板不需要再让手势条。
+        if (insetIme > 0) {
+            binding.dock.updatePadding(bottom = insetIme)
+            binding.tabBar.updatePadding(bottom = 0)
+        } else {
+            binding.dock.updatePadding(bottom = 0)
+            binding.tabBar.updatePadding(bottom = insetBottom)
+        }
     }
 
     private fun setupTabBar() {

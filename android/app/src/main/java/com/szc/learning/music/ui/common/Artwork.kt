@@ -22,18 +22,20 @@ private val boundArt = WeakHashMap<ImageView, String>()
 private val boundBackdrop = WeakHashMap<ImageView, String>()
 
 /**
- * 占位图分三档分辨率，同一张设计（[docs/brand/cover-placeholder.svg]）导出：
+ * 占位图分三档，同一张设计（[docs/brand/cover-placeholder.svg]）导出：
  *
- * - ≤256px：列表行、队列、下载、迷你播放器、头像，用 256；
- * - ≤640px：歌单卡、详情页封面，用 640；
- * - 更大：播放页 / 沉浸页大封面，用 1024。
+ * - ≤256px：列表行、队列、下载、迷你播放器、头像，用 256 位图；
+ * - ≤640px：歌单卡、详情页封面，用 640 位图；
+ * - 更大：播放页 / 沉浸页大封面，用矢量（[R.drawable.cover_placeholder_vector]）。
  *
- * 小图标不用解一张大图，内存和采样成本都低；大封面放大后也不会糊。
+ * 小图标用位图：列表一屏十几张、迷你封面还在旋转，位图只是一次纹理贴图，
+ * 矢量则要每帧重放十几条路径。大封面一屏最多一两张且是静态的，用矢量
+ * 既不会糊、也省掉 1024 位图的 4MB 内存。
  */
 private fun placeholderRes(sizePx: Int): Int = when {
     sizePx <= 256 -> R.drawable.cover_placeholder_small
     sizePx <= 640 -> R.drawable.cover_placeholder_medium
-    else -> R.drawable.cover_placeholder_large
+    else -> R.drawable.cover_placeholder_vector
 }
 
 /**

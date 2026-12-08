@@ -22,16 +22,22 @@ object Squircle {
     /**
      * 把矩形 [rect] 的四角写进 [out]。`exponent` 越大角越"方"，
      * 4.2 接近 iOS 的 continuous corner；胶囊请传 2。
+     *
+     * [bottomRadius] 单独控制下两角：托底面板要贴住屏幕底边，
+     * 传 0 就是"上圆下直"，不需要再叠一个遮罩。
      */
     fun path(
         rect: RectF,
         radius: Float,
         out: Path = Path(),
         exponent: Float = 4.2f,
+        bottomRadius: Float = radius,
     ): Path {
         out.reset()
-        val r = min(radius, min(rect.width(), rect.height()) / 2f)
-        if (r <= 0.5f) {
+        val maxR = min(rect.width(), rect.height()) / 2f
+        val rTop = min(radius, maxR).coerceAtLeast(0f)
+        val rBottom = min(bottomRadius, maxR).coerceAtLeast(0f)
+        if (rTop <= 0.5f && rBottom <= 0.5f) {
             out.addRect(rect, Path.Direction.CW)
             return out
         }
@@ -41,6 +47,7 @@ object Squircle {
         fun corner(
             cx: Float,
             cy: Float,
+            r: Float,
             startX: Float,
             startY: Float,
             endX: Float,
@@ -57,19 +64,23 @@ object Squircle {
             }
         }
 
-        out.moveTo(rect.left + r, rect.top)
-        out.lineTo(rect.right - r, rect.top)
+        out.moveTo(rect.left + rTop, rect.top)
+        out.lineTo(rect.right - rTop, rect.top)
         // 右上：从上边走到右边
-        corner(rect.right - r, rect.top + r, 0f, -1f, 1f, 0f)
-        out.lineTo(rect.right, rect.bottom - r)
+        if (rTop > 0.5f) corner(rect.right - rTop, rect.top + rTop, rTop, 0f, -1f, 1f, 0f)
+        out.lineTo(rect.right, rect.bottom - rBottom)
         // 右下：从右边走到下边
-        corner(rect.right - r, rect.bottom - r, 1f, 0f, 0f, 1f)
-        out.lineTo(rect.left + r, rect.bottom)
+        if (rBottom > 0.5f) {
+            corner(rect.right - rBottom, rect.bottom - rBottom, rBottom, 1f, 0f, 0f, 1f)
+        }
+        out.lineTo(rect.left + rBottom, rect.bottom)
         // 左下：从下边走到左边
-        corner(rect.left + r, rect.bottom - r, 0f, 1f, -1f, 0f)
-        out.lineTo(rect.left, rect.top + r)
+        if (rBottom > 0.5f) {
+            corner(rect.left + rBottom, rect.bottom - rBottom, rBottom, 0f, 1f, -1f, 0f)
+        }
+        out.lineTo(rect.left, rect.top + rTop)
         // 左上：从左边走到上边
-        corner(rect.left + r, rect.top + r, -1f, 0f, 0f, -1f)
+        if (rTop > 0.5f) corner(rect.left + rTop, rect.top + rTop, rTop, -1f, 0f, 0f, -1f)
         out.close()
         return out
     }

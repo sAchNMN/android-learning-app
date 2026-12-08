@@ -109,8 +109,10 @@ class CookieLoginActivity : AppCompatActivity() {
             domStorageEnabled = true
             databaseEnabled = true
             loadsImagesAutomatically = true
-            useWideViewPort = true
-            loadWithOverviewMode = true
+            // 桌面版页面不要用 980px 宽视口：手机上会被整体缩到看不清。
+            // fitWidth 的平台（酷狗）按设备宽度排版，登录表单保持正常字号。
+            useWideViewPort = !resolved.fitWidth
+            loadWithOverviewMode = !resolved.fitWidth
             builtInZoomControls = false
             displayZoomControls = false
             setSupportZoom(true)

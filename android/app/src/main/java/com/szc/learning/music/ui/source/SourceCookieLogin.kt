@@ -7,6 +7,9 @@ import java.util.Locale
 /**
  * 用桌面 UA 打开酷狗：网页版登录入口（二维码/手机号）是给桌面浏览器做的，
  * 移动 UA 会被引导去下载 App，反而拿不到登录态。
+ *
+ * 登录页直接用「统一登录」页（login-user.kugou.com，带 appid），
+ * 不再从首页右上角找那个小「登录」入口。
  */
 private const val DESKTOP_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
@@ -30,6 +33,12 @@ data class SourceLoginSpec(
     val requiredCookies: Set<String>,
     /** null 表示用 WebView 默认的移动 UA（网易云移动登录页才有手机号登录）。 */
     val userAgent: String? = null,
+    /**
+     * 按设备宽度排版（CSS px ≈ dp），而不是桌面默认的 980px 宽视口。
+     * 桌面版登录页在 980px 视口里会被整体缩小到看不清；打开这个开关后
+     * 页面按手机宽度重新排版，二维码/手机号登录保持可读大小。
+     */
+    val fitWidth: Boolean = false,
 )
 
 object SourceLoginSpecs {
@@ -57,11 +66,13 @@ object SourceLoginSpecs {
     private val KUGOU = SourceLoginSpec(
         sourceKey = "kugou",
         labelRes = R.string.source_kugou,
-        loginUrl = "https://www.kugou.com/",
+        // 统一登录页：appid 1014 是酷狗网页版自己的登录应用 ID，缺失会提示"参数错误"
+        loginUrl = "https://login-user.kugou.com/login/?appid=1014",
         cookieUrls = listOf(
             "https://www.kugou.com/",
             "https://kugou.com/",
             "https://m.kugou.com/",
+            "https://login-user.kugou.com/",
         ),
         allowedCookies = setOf(
             "kugoo",
@@ -77,6 +88,7 @@ object SourceLoginSpecs {
         ),
         requiredCookies = setOf("kugoo", "userid"),
         userAgent = DESKTOP_UA,
+        fitWidth = true,
     )
 
     /**

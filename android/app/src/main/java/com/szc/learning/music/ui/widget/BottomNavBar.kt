@@ -78,6 +78,9 @@ class BottomNavBar @JvmOverloads constructor(
 
     private var barRadius = 0f
 
+    /** 当前下发下来的屏幕圆角（px）。-1 表示还没收到过。 */
+    private var displayCornerPx = -1
+
     // ---------------------------------------------------------------- 帧间缓存
     // 胶囊滑动 / 按下时整条导航每帧重画一次。颜色、dp 换算、轨道路径、扫光 shader
     // 都和动画进度无关，缓存后每帧只剩几次 drawPath / drawRect —— 这是胶囊动画
@@ -137,7 +140,10 @@ class BottomNavBar @JvmOverloads constructor(
     init {
         setWillNotDraw(false)
         clipChildren = false
-        cornerRadiusDp = 28f
+        // 托底：铺到屏幕最底部，下两角是直角；
+        // 上方圆角跟随设备屏幕 R 角，拿不到就是直角（由 setDisplayCornerRadiusPx 下发）。
+        dockedToBottom = true
+        cornerRadiusDp = 0f
         // 外框用纯圆弧（exponent=2），和选中胶囊的 addRoundRect 同一种曲率；
         // 保持 4.2 连续曲率时外框偏方、胶囊偏圆，两者放一起曲率不一致。
         cornerExponent = 2f
@@ -279,6 +285,33 @@ class BottomNavBar @JvmOverloads constructor(
         refreshGlass()
     }
 
+    /**
+     * 下发设备屏幕圆角（px），导航上沿跟随它；0 表示拿不到，按直角画。
+     *
+     * 只取"更小"的那个：很多手机的屏幕 R 有 50dp 以上，直接套到一条 80dp 高的
+     * 底栏上会把上沿画成半圆、和内部轨道/胶囊的曲率对不上（看起来像拱门）。
+     * 这里封顶到 [MAX_DISPLAY_CORNER_DP]，小圆角设备仍按设备值走，保持一致。
+     */
+    fun setDisplayCornerRadiusPx(radiusPx: Int) {
+        val radius = radiusPx.coerceIn(0, context.dp(MAX_DISPLAY_CORNER_DP).toInt())
+        if (radius == displayCornerPx) return
+        displayCornerPx = radius
+        cornerRadiusDp = radius / resources.displayMetrics.density
+        rebuildBarPath()
+    }
+
+    /** 圆角或尺寸变化后重建整块面板的 squircle 路径（玻璃、描边、裁剪共用）。 */
+    private fun rebuildBarPath() {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        barRadius = context.dp(cornerRadiusDp)
+        barRect.set(0f, 0f, w, h)
+        Squircle.path(barRect, barRadius, barPath, cornerExponent, bottomRadius = 0f)
+        invalidateOutline()
+        invalidate()
+    }
+
     // ---------------------------------------------------------------- 颜色
 
     private fun applyColors() {
@@ -373,9 +406,7 @@ class BottomNavBar @JvmOverloads constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        barRadius = context.dp(28f)
-        barRect.set(0f, 0f, w.toFloat(), h.toFloat())
-        Squircle.path(barRect, barRadius, barPath, cornerExponent)
+        rebuildBarPath()
 
         // 轨道路径与扫光 shader 都跟宽度/行高绑定，尺寸一变就让下一帧重建
         trackBuiltTop = Float.NaN
@@ -385,7 +416,6 @@ class BottomNavBar @JvmOverloads constructor(
         // 胶囊的横向位置只取决于宽度。高度变化（播放行出现/消失，切到播放 tab 时就会发生）
         // 不能 snap，否则会把刚启动的切换动画直接打断成瞬移。
         if (w != oldw) pillX.snapTo(pillTargetLeft(selectedIndex))
-        invalidateOutline()
     }
 
     // ---------------------------------------------------------------- 绘制
@@ -499,6 +529,9 @@ class BottomNavBar @JvmOverloads constructor(
     private companion object {
         /** 播放行和 tab 行各自的高度（dp）。 */
         const val ROW_DP = 56f
+
+        /** 上沿圆角的上限（dp）：和内部轨道 / 选中胶囊的曲率保持一致，再大就"拱"了。 */
+        const val MAX_DISPLAY_CORNER_DP = 28f
 
         /** 分段轨道相对 tab 行的左右 / 上下内缩（dp）。 */
         const val TRACK_INSET_X_DP = 6f

@@ -15,6 +15,7 @@ import com.szc.learning.music.data.LyricSheet
 import com.szc.learning.music.player.PlayMode
 import com.szc.learning.music.player.PlayerUiState
 import com.szc.learning.music.ui.common.bindArt
+import com.szc.learning.music.ui.common.bindBackdropArt
 import com.szc.learning.music.ui.common.iconRes
 import com.szc.learning.music.ui.common.labelRes
 import com.szc.learning.music.ui.motion.installSpringPress
@@ -290,7 +291,9 @@ class PlayerAdapter(
                 context.getString(R.string.player_unknown_artist)
             }
             binding.playerCover.bindArt(item, sizePx = 720)
-            binding.playerBackdrop.bindArt(item, sizePx = 720)
+            // 背景是全屏的，走小图放大的背景专用路径：不请求整屏大图，
+            // 也不会让整屏内容在每帧重放矢量路径。alpha 与 XML 里的 0.30 保持一致。
+            binding.playerBackdrop.bindBackdropArt(item, sizePx = 720, alpha = 0.30f)
 
             renderFavorite(item.key in favoriteKeys())
             renderLyrics()

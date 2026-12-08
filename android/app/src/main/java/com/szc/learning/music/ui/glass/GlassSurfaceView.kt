@@ -69,6 +69,19 @@ open class GlassSurfaceView @JvmOverloads constructor(
             invalidate()
         }
 
+    /**
+     * 面板贴住屏幕底边：下两角切成直角，只保留上方圆角。
+     * 底部导航托底时打开；迷你播放器仍然是四角圆。
+     */
+    var dockedToBottom: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            syncGlass()
+            invalidateOutline()
+            invalidate()
+        }
+
     /** 设置面板里的实时预览用它临时覆盖已保存的外观，不落盘。 */
     var glassOverride: GlassSpec? = null
         set(value) {
@@ -94,10 +107,11 @@ open class GlassSurfaceView @JvmOverloads constructor(
 
             override fun getOutline(view: View, outline: Outline) {
                 val radius = context.dp(cornerRadiusDp)
+                val radiusBottom = if (dockedToBottom) 0f else radius
                 // 裁剪轮廓要和画出来的形状一致：圆角矩形会把超级椭圆的四角切掉
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     rect.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
-                    Squircle.path(rect, radius, path, cornerExponent)
+                    Squircle.path(rect, radius, path, cornerExponent, radiusBottom)
                     outline.setPath(path)
                 } else {
                     outline.setRoundRect(0, 0, view.width, view.height, radius)
@@ -117,11 +131,13 @@ open class GlassSurfaceView @JvmOverloads constructor(
     // ---------------------------------------------------------------- 状态
 
     private fun syncGlass() {
+        val radius = context.dp(cornerRadiusDp)
         glass.configure(
             spec = glassOverride ?: GlassSettings.spec(context),
             dark = glassDark,
-            cornerRadius = context.dp(cornerRadiusDp),
+            cornerRadius = radius,
             cornerExponent = cornerExponent,
+            cornerRadiusBottom = if (dockedToBottom) 0f else radius,
         )
         invalidate()
     }

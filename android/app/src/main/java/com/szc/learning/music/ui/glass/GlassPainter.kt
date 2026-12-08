@@ -46,6 +46,10 @@ class GlassPainter(private val context: Context) {
     var cornerRadius: Float = context.dp(20f)
         private set
 
+    /** 下两角半径。托底面板传 0：贴住屏幕底边，只留上方圆角。 */
+    var cornerRadiusBottom: Float = context.dp(20f)
+        private set
+
     /** 圆角曲率指数。4.2 = 连续曲率（偏方），2 = 纯圆弧（胶囊）。 */
     var cornerExponent: Float = 4.2f
         private set
@@ -87,12 +91,20 @@ class GlassPainter(private val context: Context) {
     private var pathW = -1f
     private var pathH = -1f
     private var pathRadius = -1f
+    private var pathRadiusBottom = -1f
     private var pathExponent = -1f
 
-    fun configure(spec: GlassSpec, dark: Boolean, cornerRadius: Float, cornerExponent: Float = 4.2f) {
+    fun configure(
+        spec: GlassSpec,
+        dark: Boolean,
+        cornerRadius: Float,
+        cornerExponent: Float = 4.2f,
+        cornerRadiusBottom: Float = cornerRadius,
+    ) {
         this.spec = spec.clamped()
         this.dark = dark
         this.cornerRadius = cornerRadius
+        this.cornerRadiusBottom = cornerRadiusBottom
         this.cornerExponent = cornerExponent
         surfaceColor = context.themeColor(R.attr.auSurface)
         // 外观变了：渐变和圆角路径都要重建
@@ -223,24 +235,37 @@ class GlassPainter(private val context: Context) {
     private fun buildPaths(w: Float, h: Float) {
         // squircle 每条边由 40 段折线组成，三条路径每帧重算一次纯属浪费
         if (w == pathW && h == pathH && cornerRadius == pathRadius &&
-            cornerExponent == pathExponent
+            cornerRadiusBottom == pathRadiusBottom && cornerExponent == pathExponent
         ) {
             return
         }
         pathW = w
         pathH = h
         pathRadius = cornerRadius
+        pathRadiusBottom = cornerRadiusBottom
         pathExponent = cornerExponent
 
         rect.set(0f, 0f, w, h)
-        Squircle.path(rect, cornerRadius, panelPath, cornerExponent)
+        Squircle.path(rect, cornerRadius, panelPath, cornerExponent, cornerRadiusBottom)
 
         // 发丝线和镜面高光必须错开：同一位置画两道描边，白的会把黑的盖掉，
         // 浅色背景上边框就消失了。内圈 0.5dp 画切边，1.3dp 画高光。
         edgeRect.set(edgeInset, edgeInset, w - edgeInset, h - edgeInset)
-        Squircle.path(edgeRect, (cornerRadius - edgeInset).coerceAtLeast(0f), edgePath, cornerExponent)
+        Squircle.path(
+            edgeRect,
+            (cornerRadius - edgeInset).coerceAtLeast(0f),
+            edgePath,
+            cornerExponent,
+            (cornerRadiusBottom - edgeInset).coerceAtLeast(0f),
+        )
 
         rimRect.set(rimInset, rimInset, w - rimInset, h - rimInset)
-        Squircle.path(rimRect, (cornerRadius - rimInset).coerceAtLeast(0f), rimPath, cornerExponent)
+        Squircle.path(
+            rimRect,
+            (cornerRadius - rimInset).coerceAtLeast(0f),
+            rimPath,
+            cornerExponent,
+            (cornerRadiusBottom - rimInset).coerceAtLeast(0f),
+        )
     }
 }
