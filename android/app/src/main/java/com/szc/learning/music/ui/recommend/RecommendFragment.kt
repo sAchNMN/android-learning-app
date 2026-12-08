@@ -244,9 +244,15 @@ class RecommendFragment : Fragment(R.layout.fragment_recommend) {
      * 淡出时露出来的就是已经在动的内容，而不是先看完 logo 再从头播一遍。
      */
     private fun reveal() {
-        if (revealScheduled) return
-        revealScheduled = true
         binding.recommendScroll.visibility = View.VISIBLE
+        if (revealScheduled) {
+            // 已经在首屏入场过：刷新时骨架可能被重新拉起，这里只负责把它撤掉，
+            // 入场动画不重播。少了这一步，空列表刷新后骨架会永远挂在那里。
+            fadeOutSkeleton()
+            renderEmpty()
+            return
+        }
+        revealScheduled = true
         // 锚到真正要画出来的那一帧再起动画。
         // 慢设备首帧可能晚好几秒，提前 start() 会让动画的 startTime 过期，首帧直接落终态。
         binding.recommendScroll.doOnPreDraw {

@@ -306,10 +306,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 val seed = if (refresh) System.currentTimeMillis() else null
                 val artists = tasteArtists()
 
+                // 「不喜欢」必须在判断「有没有结果」之前剔掉：否则一整批都被拉黑时，
+                // 这里会误判成在线有歌、不再往下兜底，页面直接空掉。
                 // 1.1 客户端直连：搜得到就有得推，搜不到再往下走
                 val online = container.clientRecommendEngine.recommend(artists, seed)
+                val onlineFresh = online.tracks.filterNot(container.dislikeStore::isBlocked)
                 // 换不到地址的曲目不展示：宁可少几首，也别让用户点了播不了
-                val playable = container.playableFilter.filter(online.tracks)
+                val playable = container.playableFilter.filter(onlineFresh)
                 if (playable.isNotEmpty()) {
                     publishRecommend(
                         tracks = playable,
@@ -320,9 +323,25 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                // 1.2 在线全空：本机曲库接管
+                // 1.2 发现兜底：口味和每日新歌都被踩空时，换平台榜单继续找，
+                //     而不是因为当天那二十几首全被拉黑就直接给一张空页。
+                val discover = container.clientRecommendEngine.discover(seed)
+                val discoverFresh = discover.tracks.filterNot(container.dislikeStore::isBlocked)
+                val playableDiscover = container.playableFilter.filter(discoverFresh)
+                if (playableDiscover.isNotEmpty()) {
+                    publishRecommend(
+                        tracks = playableDiscover,
+                        basedOn = discover.basedOn,
+                        reason = discover.reason,
+                        offline = false,
+                    )
+                    return@launch
+                }
+
+                // 1.3 在线全空：本机曲库接管
                 val local = container.localRecommendEngine.recommend(artists, seed)
-                val playableLocal = container.playableFilter.filter(local.tracks)
+                val localFresh = local.tracks.filterNot(container.dislikeStore::isBlocked)
+                val playableLocal = container.playableFilter.filter(localFresh)
                 if (playableLocal.isNotEmpty()) {
                     publishRecommend(
                         tracks = playableLocal,
@@ -368,11 +387,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // 缓存里的在线曲目没有 uri（落盘时清过），这里也要验证一遍，
         // 否则「离线兜底」又变成一屏播不了的歌。
         val playable = container.playableFilter.filter(cached.tracks)
+            .filterNot(container.dislikeStore::isBlocked)
         if (playable.isEmpty()) {
             _recommendError.value = message
             return
         }
-        _recommend.value = playable.filterNot(container.dislikeStore::isBlocked)
+        _recommend.value = playable
         _recommendBasedOn.value = cached.basedOn
         _recommendReason.value = if (cached.reason.isBlank()) "cache" else cached.reason
         _recommendOffline.value = true
@@ -391,7 +411,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             addAll(recent.value.map { it.artist })
         }
         return weighted
-            .filter { it.isNotBlank() && !container.dislikeStore.isSeedBlocked(it) }
+            .filter { it.isNotBlank() }
             .groupingBy { it }
             .eachCount()
             .entries
@@ -688,7 +708,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private fun enqueueArtist(artist: String) {
         val name = artist.trim()
         if (name.isEmpty()) return
-        if (container.dislikeStore.isSeedBlocked(name)) return
         if (feedArtistQueue.size >= MAX_ARTIST_QUEUE) return
         if (feedArtistQueue.contains(name)) return
         feedArtistQueue.addLast(name)
@@ -1242,7 +1261,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val store = container.dislikeStore
         store.dislike(track)
         _recommend.value = _recommend.value.filterNot(store::isBlocked)
-        feedArtistQueue.removeAll { store.isSeedBlocked(it) }
 
         val playingKey = playerState.value.track?.key
         val feed = _feed.value

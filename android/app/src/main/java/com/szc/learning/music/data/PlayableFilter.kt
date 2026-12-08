@@ -178,7 +178,7 @@ class PlayableFilter(
                             resolveBatch(distinct, results)
                         } else {
                             distinct.map { track ->
-                                async { results[track.key] = resolve(track) }
+                                async { resolve(track)?.let { results[track.key] = it } }
                             }.awaitAll()
                         }
                     }
@@ -203,10 +203,11 @@ class PlayableFilter(
             }
             val resolved = playback.track
             put(track.key, resolved)
-            results[track.key] = resolved
+            // ConcurrentHashMap 不收 null：缺键与「换不到地址」同义，下游都会当成不可播
+            if (resolved != null) results[track.key] = resolved
         }
         // 批量整体失败或漏项：退回逐首，行为与没有批量接口时一致
-        for (track in missing) results[track.key] = resolve(track)
+        for (track in missing) resolve(track)?.let { results[track.key] = it }
     }
 
     /**

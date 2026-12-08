@@ -1,5 +1,6 @@
 package com.szc.learning.music.data
 
+import com.szc.learning.core.common.AppResult
 import com.szc.learning.core.common.music.MusicTrack
 import com.szc.learning.core.network.music.RecommendResult
 import kotlinx.coroutines.coroutineScope
@@ -68,6 +69,37 @@ class ClientRecommendEngine(
     }
 
     /**
+     * 发现兜底：口味歌手和每日新歌都被「不喜欢」踩空时，退到平台公开榜单继续找。
+     *
+     * 每日新歌一天就那二十几首，踩完就真的没有了；榜单是几百首的池子，够撑很久。
+     * 每次随机取两个榜单合并去重，所以「换一批」不会一直困在同一批歌上。
+     */
+    suspend fun discover(seed: Long?, limit: Int = DISCOVER_LIMIT): RecommendResult = coroutineScope {
+        val random = Random(seed ?: dailySeed())
+        val charts = DISCOVER_CHARTS.shuffled(random).take(CHART_COUNT)
+        val collected = charts.map { id ->
+            async {
+                when (val result = router.playlistTracks(NETEASE_KEY, id, name = null, limit = CHART_SIZE)) {
+                    is AppResult.Success -> result.data
+                    is AppResult.Failure -> emptyList()
+                }
+            }
+        }.awaitAll().flatten()
+
+        val liked = favorites.keys()
+        val fresh = TrackDedupe.distinct(collected)
+            .filterNot { it.key in liked }
+            .shuffled(random)
+            .take(limit)
+
+        return@coroutineScope RecommendResult(
+            tracks = fresh,
+            basedOn = emptyList(),
+            reason = REASON_DISCOVER,
+        )
+    }
+
+    /**
      * 按天固定的种子。
      *
      * 用天数而不是毫秒：同一天里反复进推荐页该是同一批歌，
@@ -81,5 +113,12 @@ class ClientRecommendEngine(
         const val DEFAULT_LIMIT = 20
         const val REASON_ARTISTS = "artists"
         const val REASON_DISCOVER = "discover"
+
+        /** 发现兜底：网易云公开榜单（热歌/新歌/飙升/原创），候选池远大于每日新歌。 */
+        const val NETEASE_KEY = "netease"
+        const val CHART_SIZE = 60
+        const val CHART_COUNT = 2
+        const val DISCOVER_LIMIT = 30
+        val DISCOVER_CHARTS = listOf("3778678", "3779629", "19723756", "2884035")
     }
 }
