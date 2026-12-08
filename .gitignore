@@ -60,3 +60,15 @@ android/keystore/
 
 # ---------- WorkBuddy ----------
 .workbuddy/
+
+# ---------- 临时截图 / 本地文档 ----------
+# 调试时 adb 抓的临时截图，验证完即清
+/.tmp_*
+# 本地实验报告与打包产物，不入库
+/*.doc
+/*.docx
+/*.pdf
+/*.pptx
+/*.zip
+# 后端一键启停脚本的终端输出
+server/*.out
