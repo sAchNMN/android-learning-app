@@ -1,232 +1,339 @@
-# P2 后端上线自检清单
+# Aurora 音乐 App 验收清单
 
-> **历史文档。** 内容针对外卖时期的 takeout 表与接口，当前音乐版只需要
-> `05_music_schema.sql` 与 `/app/music/tracks`，结构见 [`music-architecture.md`](music-architecture.md)。
+> 适用版本：`master` @ `cb8627b` 之后（2026-12-01 编写）
+> 旧的 P2 外卖清单（12 张 `takeout_*` 表、22 个接口、21 步装机路径）已随业务下线，
+> 只能从 git 历史里看；本文只覆盖当前音乐版。
+>
+> 用法：**从上往下做，不要跳**。每步都写了「预期」和「失败了看什么」。
+> 每做完一步在当前版本记一次结果，未做就标「未做」，不要凭印象打勾。
 
-分 6 步，每步都有「怎么验」和「失败了看什么」。按顺序做，不要跳。
+---
 
-## 当前验证状态（截至 2026-11-17）
+## 0. 前置条件
 
-| 项 | 状态 | 怎么验的 |
+| 依赖 | 检查命令 | 预期 |
 | --- | --- | --- |
-| 客户端编译 | ✅ 通过 | `./gradlew :app:assembleDebug`，无警告 |
-| 后端 语法 | ✅ 通过 | `bash server/verify-compile.sh`，60 个文件 |
-| 后端 **mvn 编译** | ✅ 通过 | `mvn -DskipTests -o package` → BUILD SUCCESS |
-| SQL 执行 | ✅ 完成 | 12 张 takeout_* 表，规格 7 组 / 选项 19 条 / 热搜 8 条 |
-| 接口联通 | ✅ **22/22 PASS** | `bash docs/verify-api.sh`，含幂等与 CAS 断言 |
-| 装机主链路 | ❌ 未做 | 客户端与后端接口版本需先对齐（见文末「分支现状」） |
+| MySQL | `netstat -ano \| grep 3306` | 有 LISTENING |
+| Redis | `netstat -ano \| grep 6379` | 有 LISTENING |
+| 后端 jar | `ls -l server/RuoYi-Vue/ruoyi-admin/target/ruoyi-admin.jar` | 存在，且**晚于** `server/business/music/` 最后一次改动 |
+| 中间件+后端一条命令 | `bash server/start-all.sh` | 末尾打印 `后端就绪` + 真实 PID + `adb reverse` 状态 |
 
-### 实测中发现并修掉的问题
+**必须用 `start-all.sh` 或 `start-backend.sh`，不要直接 `java -jar`。** 本机会把端口顶到
+8066（被其它服务占），脚本里显式带了 `--server.port=8080`。
 
-| 问题 | 现象 | 修法 |
+### 改了后端代码之后（顺序不能反）
+
+```bash
+# 1. 权威工作副本同步到编译副本 —— 这一步漏了，编出来的 jar 是旧逻辑
+cp -r server/business/music/. \
+      server/RuoYi-Vue/ruoyi-admin/src/main/java/com/ruoyi/music/
+
+# 2. 杀掉占用 jar 的 java（用 jps 看，wmic 在本机返回空）
+jps -l | grep ruoyi
+
+# 3. 重新打包
+cd server/RuoYi-Vue && mvn -B -DskipTests package
+
+# 4. 重启
+cd ../.. && bash server/start-all.sh
+```
+
+> 症状识别：接口返回若依标准 401「请求访问：xxx，认证失败」时，**先别查 token**。
+> 若依的 `PermitAllUrlProperties` 只收集真实注册过的方法，**接口根本不存在时也报 401**。
+> 用 `javap -p` 比对 jar 里 Controller 的方法数最快。
+
+---
+
+## 1. 构建与安装
+
+| # | 操作 | 预期 |
 | --- | --- | --- |
-| `RedisTemplate` 泛型不匹配 | 启动失败：`No qualifying bean of type RedisTemplate<String, Object>` | 若依注册的是 `RedisTemplate<Object, Object>`，泛型不协变，字段类型必须跟着改 |
-
----
-
-## 分支现状（重要）
-
-工作区 `workbuddy/master-ea349285` 与 `master` 在 `bd7e534` 之后分叉：
-
-| 分支 | 内容 | 位置 |
-| --- | --- | --- |
-| `master` | 顾客端改为**底部导航 + Fragment + 全局购物车**，后端停在 P1 | `C:/Users/34759/Desktop/android-demo/android-learning-app` |
-| `workbuddy/master-ea349285` | P2 全套页面（**Activity 架构**）+ 后端 P2（37 个类） | 本工作区 |
-
-**后端已经验证可用**（P2 代码 + 12 张表 + 22 个接口全通），但它目前只存在于本工作区和
-Desktop 的 `RuoYi-Vue/ruoyi-admin/.../com/ruoyi/takeout`（直接覆盖进去的，未提交）。
-
-**客户端两边不能直接合**：master 用 Fragment + 底部导航，本工作区用独立 Activity，
-同名类（`ShopDetailActivity`、`CartStore`、`OrderListViewModel`）语义不同。
-
-装机验证前必须先决定走哪套客户端架构，否则装上的 APK 与后端接口对不上。
-
-
----
-
-## 步骤 1：拿到若依源码
-
-```bash
-cd server
-git clone https://gitcode.com/yangzongzhuan/RuoYi-Vue.git
-cd RuoYi-Vue && mvn -q -DskipTests package
-```
-
-代码要放进 RuoYi 里才能跑（它不在这个仓库的构建体系里）：
-
-```bash
-# 把业务代码挂进 admin 模块
-cp -r server/business/takeout RuoYi-Vue/ruoyi-admin/src/main/java/com/ruoyi/
-```
-
-> `TakeoutApplication` 需要扫到 `com.ruoyi.takeout` 包。若依默认 `@SpringBootApplication`
-> 在 `com.ruoyi` 下，会自动扫到，不用额外配置。
-
-**预期**：`BUILD SUCCESSFUL`。
-
-**失败看**：`package com.ruoyi.takeout` 是否在 `com.ruoyi` 之下（必须是子包才会被扫到）。
-
----
-
-## 步骤 2：执行 SQL
-
-四份脚本**必须按顺序**执行，03 依赖 01 建的表：
-
-```bash
-MYSQL="/c/Program Files/MySQL/MySQL Server 26.10/bin/mysql.exe"
-
-"$MYSQL" -uroot -p ry-vue < sql/01_takeout_schema.sql
-"$MYSQL" -uroot -p ry-vue < sql/02_takeout_data.sql
-"$MYSQL" -uroot -p ry-vue < sql/03_takeout_p2_schema.sql
-"$MYSQL" -uroot -p ry-vue < sql/04_takeout_p2_data.sql
-```
-
-### 验一下是否真的生效
-
-```sql
--- 应该 12 张 takeout_* 表（01 的 4 张 + 03 的 8 张）
-select table_name from information_schema.tables
-where table_schema = 'ry-vue' and table_name like 'takeout%'
-order by table_name;
-
--- 这几个列必须存在，缺了就是 03 没跑
-select column_name from information_schema.columns
-where table_schema = 'ry-vue' and table_name = 'takeout_dish'
-  and column_name in ('has_spec', 'sort_no');
-
-select column_name from information_schema.columns
-where table_schema = 'ry-vue' and table_name = 'takeout_order'
-  and column_name in ('address_id', 'item_count', 'expect_time',
-                      'deliver_time', 'receive_time',
-                      'cancel_reason', 'cancel_time', 'review_status');
-
--- 规格与热搜词要有数据
-select count(*) from takeout_dish_spec;
-select count(*) from takeout_dish_spec_option;
-select keyword from takeout_hot_keyword order by sort_no;
-```
-
-**预期**：12 张表；`has_spec` / `sort_no` 存在；订单表 8 个新列齐全；规格与热搜词非空。
-
-**注意**：`03` 开头会 `DROP TABLE`，重复执行会清空 P2 业务数据。
-
----
-
-## 步骤 3：启动后端
-
-```bash
-bash server/start-redis.sh     # 若依的 token 存 Redis，不起来登录必失败
-bash server/start-backend.sh
-```
-
-**预期**：日志出现 `Started RuoYiApplication`，端口 8080。
+| 1.1 | `cd android && ./gradlew :app:assembleDebug` | `BUILD SUCCESSFUL`，无 lint error |
+| 1.2 | `./gradlew :app:installDebug` | 装包成功，且**自动建好** `adb reverse tcp:8080 tcp:8080` |
+| 1.3 | `adb shell am start -n com.szc.learning/.ui.main.MainActivity` | 进程起来，无 `FATAL EXCEPTION` |
+| 1.4 | `./gradlew :app:assembleRelease` | R8 通过，无 missing class；包体约 3.3 MB（debug 约 10 MB） |
+| 1.5 | release 包装机后再跑一遍第 2~8 步 | 行为与 debug 一致（R8 会打坏 Gson 反射路径，这一步不能省） |
 
 **失败看**：
 
 | 现象 | 原因 |
 | --- | --- |
-| `Unable to connect to Redis` | Redis 没起 |
-| `Access denied for user 'root'` | `application-druid.yml` 里的密码与本机 MySQL 不一致 |
-| `Table 'ry-vue.takeout_shop' doesn't exist` | 步骤 2 没做，或库名不对 |
+| Studio 点 Run 后 UI 显示「离线」 | Studio 的 Run 不触发 `installDebug` 依赖的 `adbReverse` 任务 → 隧道是空的。手工 `adb reverse tcp:8080 tcp:8080` |
+| release 包是 unsigned | `signingConfigs` 必须写在 `buildTypes` **之前**（配置期求值），写后面会静默变 unsigned |
+| 启动即崩溃 | `adb logcat -s AndroidRuntime`；最常见是 `MutableStateFlow.getValue() on null`（init 块读了后面声明的字段） |
+| 装了包但界面没变 | `dumpsys package com.szc.learning \| grep -E "pkgFlags\|lastUpdateTime"` 看是不是被 Studio 重装了 |
 
 ---
 
-## 步骤 4：接口冒烟
+## 2. 首次启动与登录页
 
-```bash
-bash docs/verify-api.sh
-# 后端不在本机时：
-BASE=http://192.168.x.x:8080 bash docs/verify-api.sh
-```
+前置：`adb shell pm clear com.szc.learning`（清掉 `aurora.login` 标记）。
 
-脚本按客户端真实顺序打一遍：登录 → 首页 → 店铺列表/详情 → 搜索 → 收藏 → 地址 → 结算预览 → 下单 → 幂等 → 订单 → 支付。
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| 2.1 | 冷启动 | 停在**登录页**，不是主界面。品牌区 → 平台卡片 → 本地入口依次 spring 飞入 |
+| 2.2 | 点「仅本地播放」 | 直接进主界面，**落在「本地」tab**（不是推荐页） |
+| 2.3 | `pm clear` 后再启动，点「网易云」 | 打开平台网页登录；账号密码只输在网页里，App 不碰 |
+| 2.4 | 在网页里完成登录后返回 | 回到主界面，落在**推荐页**；「我的 → 音源管理」里网易云显示已登录（有 Cookie） |
+| 2.5 | 2.3 中途按返回取消 | toast「已取消登录」，停在登录页，不写入任何配置 |
+| 2.6 | 已登录状态下杀进程重进 | **不再显示登录页**，直接进主界面 |
+| 2.7 | 登录页连点两个平台卡片 | 只打开一个网页登录页（`navigating` 防连点） |
 
-**预期**：全部 PASS，末尾 `结果：N 通过，0 失败`。两处额外断言：
+**注意**：这不是账号体系，没有本站 token。登录只把平台 Cookie 写进 `SourceConfigStore`。
+`MainActivity` 在 `onCreate` 里同步读 `LoginStore.isComplete`，false 就跳登录页并 `finish()`。
 
-- `重复 clientToken 被拒绝` —— 幂等生效
-- `重复支付被拒绝` —— 状态机 CAS 生效
+---
+
+## 3. 推荐页（默认 tab）
+
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| 3.1 | 冷启动进推荐页 | 首帧是**流光骨架**（`ShimmerSkeletonView`），数据到后骨架淡出，内容自上而下错峰飞入 |
+| 3.2 | 看每日推荐大卡 | 有标题、副标题、播放按钮；点播放 → 一批歌入队并开始播 |
+| 3.3 | 「为你推荐」列表 | 每行有封面、歌名、歌手、红心；红心点亮立即变红（乐观更新） |
+| 3.4 | 点某个红心两次 | 第一次图标变红 + 下方 toast，四选一：「已收藏，已同步到网易云」/「已收藏，仅本机与后台记录：X」/「已收藏，同步失败：X」/「已收藏，后端未记录」；第二次取消，本机收藏列表同步减少 |
+| 3.5 | 点「来自音源的歌单」某张卡 | 进 `PlaylistDetailActivity` 看曲目列表，**不是一点即播** |
+| 3.6 | 歌单详情里点一首 | 回到播放页，队列就是该歌单曲目 |
+| 3.7 | 点「本机歌单」某张卡 | 同样进歌单详情，内容是本机曲目 |
+| 3.8 | 点右上刷新 | 重新拉取，内容可能变化（`loadRecommendations(refresh = true)`）；**不是下拉刷新** |
+| 3.9 | 点搜索框 | 进搜索页 |
+| 3.10 | 断网后进推荐页 | 回放上次缓存 + 标注离线，页面不空白、不弹错误 |
 
 **失败看**：
 
-| FAIL 项 | 大概率原因 |
+| 现象 | 原因 |
 | --- | --- |
-| 登录失败 | Redis 没起；`admin/admin123` 被改过 |
-| `/app/home/index` | `takeout_hot_keyword` 表不存在（03 没跑） |
-| `/app/shop/1` | `has_spec` / `sort_no` 列不存在（03 没跑） |
-| `/app/order/preview` 报「请选择…」 | 说明脚本挑的菜有必选规格——这其实是**正确行为**，说明规格校验生效了 |
-| `/app/order/create` 报「还差 ¥x 起送」 | 起送价高于所选菜品金额，正常 |
-| 任一接口 500 且日志出现 `Invalid bound statement` | 若依的 `@MapperScan` 没扫到 `com.ruoyi.takeout.mapper` |
+| 只有前 6 行消失/不显示 | 曾因对 RecyclerView child 做「alpha=0 + 延迟归位」入场导致，现已改整列 `springEnter`；复现说明动画又改回 child 级了 |
+| 推荐页空白且无骨架 | 后端不通且 `RecommendCacheStore` 也没缓存。先查 `adb reverse` |
+| 歌单卡点了直接播 | 说明回到了旧版 `PlaylistRailAdapter` 一点即播的实现 |
 
 ---
 
-## 步骤 5：装机走主链路
+## 4. 播放页（第一个 tab，核心）
 
-```bash
-cd android && ./gradlew :app:installDebug
-adb shell am start -n com.szc.learning/.ui.login.LoginActivity
-```
+前置：先从推荐页或本地页点一首歌，让队列非空。
 
-按这条路径走，每一步都有明确的检查点：
-
-| # | 操作 | 检查点 |
+| # | 操作 | 预期 |
 | --- | --- | --- |
-| 1 | 登录 admin/admin123 | 进首页，问候语显示「早上好，管理员」 |
-| 2 | 首页看金刚区 | 分类 Chip 有内容；推荐店铺 5 家，按评分降序 |
-| 3 | 点首页搜索框 | 进搜索页，热搜词与数据库一致 |
-| 4 | 点热搜词「牛肉面」 | 结果列表有店铺 |
-| 5 | 从搜索进店 | 店铺详情左分类右菜品，**初始滚动到对应分类** |
-| 6 | 左栏点「小菜」 | 右侧滚到小菜分组，左栏高亮跟随 |
-| 7 | 右侧手动滚到底 | 左栏高亮跟着变，不抖 |
-| 8 | 点有规格的菜「＋」 | 弹规格窗，必选组未选时按钮置灰 |
-| 9 | 选「大份/微辣」加入 | 行上显示「已选：大份/微辣」，单价 +4 |
-| 10 | 点无规格的菜「＋」 | 直接加车，不弹窗 |
-| 11 | 杀进程重进 | **购物车还在**（DataStore 恢复） |
-| 12 | 底部合计不到起送价 | 结算按钮灰，提示「差 ¥x 起送」 |
-| 13 | 加够金额去结算 | 金额与店铺详情底部一致 |
-| 14 | 结算页换地址 | 金额重新拉一次（服务端算），不是本地变 |
-| 15 | 提交订单 | 跳收银台，倒计时 15 分钟 |
-| 16 | 确认支付 | 弹「支付成功」→ 查看订单 |
-| 17 | 订单详情 | 时间轴：已下单 → 已支付 |
-| 18 | 等 1 分钟再看详情 | 状态自动变「配送中」，时间轴多一条「商家已接单」 |
-| 19 | 确认收货 | 状态变已完成，时间轴到「已送达」 |
-| 20 | 我的 → 待支付 | 空列表提示「这个分类下还没有订单」 |
-| 21 | 长按收藏页的店 | 弹取消收藏，确认后从列表消失 |
+| 4.1 | 上滑 / 下滑 | 竖向 ViewPager2 翻页切歌，翻到哪首就播哪首；封面、歌词、进度同步换 |
+| 4.2 | 连点播放模式按钮 5 次 | 顺序 → 列表循环 → 单曲循环 → 随机 → **歌曲推荐** → 回到顺序。每次 toast 出当前模式名+图标 |
+| 4.3 | 切到「歌曲推荐」，让队列播到最后一首 | 才追加实时推荐；**其余 4 种模式播完就停或循环，不会偷偷加歌** |
+| 4.4 | 队列只播到一半时切到「歌曲推荐」 | 不会立刻插入推荐歌，队列照样播完 |
+| 4.5 | 点红心 | 图标变实心，toast「已收藏」；再点变空心「已取消收藏」。**通知栏的红心同步变** |
+| 4.6 | 在通知栏点收藏 | 通知卡片文案在「收藏 / 取消收藏」间切换，App 内图标跟着变 |
+| 4.7 | 拖动进度条 | 位置跟手，松手后从新位置播（**模拟器注入手势会被截断，这条必须在真机验**） |
+| 4.8 | 点歌词某一行 | 按该行时间码 seek |
+| 4.9 | 上下拖动歌词 | 进入浏览模式，不再自动居中；停在中线那句右侧出现 ▶，点它从句首播；几秒不动自动回跟随 |
+| 4.10 | 看歌词亮度 | 当前行最亮，上下行按**距中线的实际像素距离**连续变淡并轻微缩小，滚动时无分档跳变 |
+| 4.11 | 点右下「全屏」按钮（`playerFullscreen`） | 进沉浸式播放页 `ImmersivePlayerActivity`。**不是点封面** |
+| 4.12 | 点「不喜欢」 | toast「已减少这类推荐」；正在播这首时自动跳下一首；推荐流里这首歌与同歌手种子消失 |
+| 4.13 | 点队列按钮 | 弹队列 sheet，当前项高亮，点别的项跳过去 |
+| 4.14 | 点评论按钮 | 弹评论 sheet，见第 11 步 |
+| 4.15 | 点「⋯」 | 弹播放设置面板（定时关闭 / 倍速），与沉浸页共用 |
+| 4.16 | 离开播放 tab 去推荐页 | 歌继续播，底部 mini player 出现 |
+| 4.17 | 切到没有歌词的歌 | 显示「没有找到内嵌歌词」占位，不崩溃 |
+| 4.18 | 连续快速翻 10 页 | 背景色最终与当前歌封面一致（取色无旧色残留） |
 
-### 额外验两条边界
-
-| 场景 | 预期 |
-| --- | --- |
-| 下单后立刻再点一次提交 | 「订单正在提交，请勿重复点击」（幂等） |
-| 结算页停留超过 15 分钟再提交 | 「还差」或「订单状态已变更」——订单已被惰性取消 |
-
----
-
-## 步骤 6：若依后台确认数据
-
-后台 `admin/` 起来后，直接查库更快：
-
-```sql
--- 订单与明细对得上
-select o.order_id, o.order_no, o.item_count, o.pay_amount, o.status,
-       (select count(*) from takeout_order_item i where i.order_id = o.order_id) as items
-from takeout_order o order by o.order_id desc limit 5;
-
--- 状态流转有记录
-select * from takeout_order_status_log order by log_id desc limit 10;
-
--- 销量被正确增减（取消订单会扣回）
-select dish_id, dish_name, sales from takeout_dish where dish_id in (1,2,3);
-```
-
-**检查点**：`item_count` == 明细里数量之和；每笔订单至少有「下单」一条日志；支付后多一条「支付」。
-
----
-
-## 已知的演示期妥协（不是 bug）
+**失败看**：
 
 | 现象 | 原因 |
 | --- | --- |
-| 支付后 1 分钟自动变「配送中」 | `markDelivered()` 模拟商家接单，后台接单上线后删掉 |
-| 店铺详情收藏按钮点了立刻变「已收藏」 | 乐观更新，接口失败会弹错但不回滚（数据下次进店会纠正） |
-| 首页定位固定「郑州市金水区」 | 定位能力未接入 |
-| 菜品搜索接口有、客户端没入口 | 客户端搜索页只做了店铺搜索，菜品需要另一种列表布局 |
+| 连点模式后按钮显示和实际不符 | 不要回读异步 state：`MediaController` 跨进程，setter 后当帧读到的还是旧值。`cyclePlayMode()` 有返回值，用它 |
+| 一进播放页闪退 | 歌词/封面降级路径漏了 `runCatching`；或 Gson 对 `{"data":null}` 用 `getAsJsonObject` 抛 `ClassCastException` |
+| 进度条拖不动 | 先确认是真机（模拟器 `input swipe` 只投递一个 MOVE，`onSeekFinished` 会停在起点附近） |
+
+---
+
+## 5. 本地页
+
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| 5.1 | 首次进入，未给权限 | 显示「需要读取音频权限」+「授予权限」按钮 |
+| 5.2 | 授予权限 | 自动扫描，列表出歌；骨架屏 → 内容 |
+| 5.3 | 切四个视图 | 歌曲 / 歌手 / 专辑 / 文件夹，分组标题正确；无专辑信息的归到「其他」 |
+| 5.4 | 搜索框输入歌手名 | 列表实时过滤；无结果显示「没有匹配的本地歌曲」 |
+| 5.5 | 点排序 | 弹三选一：默认（标题）/ 歌手 / 时长；选完立刻重排 |
+| 5.6 | 点「播放全部」 | 整列入队并播放，切到播放 tab 能看到同一批歌 |
+| 5.7 | 点「重新扫描」 | toast「已重新扫描」，新增的音频文件出现在列表里 |
+| 5.8 | 点单曲 | 立即播放，播放页队列变成「当前列表 + 当前位置」 |
+
+**失败看**：本地曲库走 MediaStore。宿主机推歌用
+`adb push <文件> /sdcard/Music/`，FUSE 会自动入库，不用重扫也能看到。
+本机已有 01~08.mp3，ID3 标题是「城市候鸟」这类，不要以为没歌。
+
+---
+
+## 6. 我的页
+
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| 6.1 | 看「我喜欢」卡片 | 封面拼图 + 右下播放按钮；点播放按钮直接播整个收藏列表 |
+| 6.2 | 点「云端热歌」宫格 | 进 `TrackListActivity` 云端模式，列出 `/app/music/tracks` 的 10 首 |
+| 6.3 | 点「音源管理」宫格 | 进 `SourceActivity`，**只有 3 张卡**（网易云 / 酷狗 / QQ），酷我不出现 |
+| 6.4 | 点「导入分享码」宫格 | 弹输入框，提示「输入 6 位分享码」 |
+| 6.5 | 点「听歌统计」宫格 | **弹窗，不是新页面**：「累计听歌 N 分钟 / 收藏 N 首 · 最近播放 N 首」，三个数与本机一致 |
+| 6.6 | 点「我喜欢」卡片主体 | 进收藏列表（`TrackListActivity` 收藏模式），顶栏有分享与播放全部 |
+| 6.7 | 点「最近播放」标题 | 进最近列表，最新在前；**没有最近播放时整段不出现**，不留空标题 |
+| 6.8 | 点「主题」按钮 | 弹主题选择（浅色 / 深色 / 跟随系统），选完整个 App 立即换色 |
+| 6.9 | 点「材质」按钮 | 弹玻璃浓度调节，拖动后面板不透明度实时变化 |
+| 6.10 | 进页面后等几秒 | 静默从后端同步收藏（**5 分钟内不重复请求**）；后端关着也不弹「同步失败」 |
+
+> 我的页**没有「关于」入口**（`MineFragment` 的 KDoc 里写着「主题/材质/关于在标题栏」，
+> 实际只实现了主题与材质两个按钮）。要加的话是新增功能，不是修 bug。
+
+---
+
+## 7. 沉浸式播放页
+
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| 7.1 | 从播放页点封面进入 | 深色全屏，背景是当前封面的取色渐变 + 小图虚化 |
+| 7.2 | 切歌 | 背景色 600ms 平滑过渡到新歌主色，不闪白 |
+| 7.3 | 点队列按钮 | 弹队列 sheet，当前项高亮，点别的项跳过去 |
+| 7.4 | 点「⋯」 | 弹 `NowPlayingMenuSheet`：定时关闭（关闭/15/30/60 分钟/播完本曲）+ 倍速 |
+| 7.5 | 设 15 分钟定时 | 关掉面板后仍生效（倒计时在 Service 里，划掉任务卡片也不丢）；到点 3 秒淡出后暂停 |
+| 7.6 | 设「播完本曲」 | 当前曲目播完后暂停，不自动下一首 |
+| 7.7 | 改倍速（0.5×~3.0×） | 立即变声，按钮显示当前倍速（`1` / `1.25` / `1.5` 这种格式） |
+| 7.8 | 点评论按钮 | 弹评论 sheet，见第 11 步 |
+| 7.9 | 旋转屏幕 | 布局重排，无崩溃、无内存泄漏（动画在 detach 时 cancel） |
+
+---
+
+## 8. 搜索与在线音源
+
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| 8.1 | 输入 1 个字 | **不触发**在线搜索（阈值是 `length >= 2`） |
+| 8.2 | 输入 2 个字以上 | 350ms 防抖后出「在线」结果，带平台胶囊（网易云 / 酷狗 / QQ），下面接「我的音乐」 |
+| 8.3 | 看结果里有没有酷我 | **不应该出现**。后端可能返回，但 `OnlineSourceRouter` 会整批剔掉 |
+| 8.4 | 点一首在线歌 | 后端取址 → 播放，播放页队列只有这一首（在线结果单曲入队，见「已知限制」） |
+| 8.5 | 点一首 VIP 歌 | 若自动换源成功，toast「网易云 不可播，已自动换到 酷狗」（`source_switched_notice`）；失败则明示原因（要会员 / 无版权 / 取不到地址） |
+| 8.6 | 快速改关键词 | 旧请求的结果不会盖掉新输入（`query != onlineQuery` 时丢弃） |
+| 8.7 | 后端关闭后搜索 | 顶部提示「后端未连接，在线音源不可用；可搜索本机歌曲」，**不显示成「搜到 0 条」** |
+
+**失败看**：
+
+| 现象 | 原因 |
+| --- | --- |
+| 搜索要等 15 秒 | 探活没生效，退化成了「请求失败才降级」。探活用独立 2.5s 超时 OkHttp 打 `/app/music/sources` |
+| 点播提示「当前不可播放」但后端在线 | 曲目 `sourceKey=kuwo`（被拦）或 `playable=false` 且换源也失败 |
+| 听到「请下载酷我 App」 | 酷我拦截被绕过了，检查 `OnlineSourceRouter.search/play/lyric` 三处判断 |
+
+---
+
+## 9. 音源管理
+
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| 9.1 | 看列表 | 3 张卡，按 `priority` 升序（默认 网易云 10 / 酷狗 20 / QQ 40 左右） |
+| 9.2 | 点「上移」「下移」 | 顺序变了，且**下次启动顺序保持**（存本机 `SourceConfigStore`） |
+| 9.3 | 关掉网易云的开关 | 搜索/取址不再打网易云；关掉全部三个 → 在线结果为空并提示没有可用音源 |
+| 9.4 | 点「登录」 | 打开对应平台网页，登录成功返回后卡片显示已登录 |
+| 9.5 | 后端关闭时进这一页 | 页面正常渲染（读本机配置），不出现空白 + 错误提示 |
+| 9.6 | 点右上「同步」 | 把平台歌单拉成推荐页卡片；失败只提示，不影响其它功能 |
+
+> 音源配置**存在客户端**，不走 `/app/music/sources`。`PUT /sources/{key}` 已废弃，
+> 只在首次初始化时读一次后端配置来补齐本机缺失的键。
+
+---
+
+## 10. 分享码
+
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| 10.1 | 进「我喜欢」或「云端热歌」列表，点顶栏分享按钮 | 弹「歌单分享码」，文案含总首数与有效期（**30 天**） |
+| 10.2 | 看生成的码 | 6 位，字符集**不含 `0 O 1 I L`**（避免手抄认错） |
+| 10.3 | 点「复制码」 | toast「分享码已复制」，剪贴板里是这串码 |
+| 10.4 | 另一台设备/清数据后，「我的 → 导入分享码」输入小写码 | 自动转大写能查到，提示「已导入「X」，共 N 首」 |
+| 10.5 | 输入不存在的码 | 提示「分享码不存在或已过期」 |
+| 10.6 | 后端关闭时生成 | **明确失败**，不本地伪造码（伪造的码对方查出来是「不存在」，比当场失败更糟） |
+| 10.7 | 空列表点分享 | 「这个列表里没有可分享的曲目」 |
+| 10.8 | 列表全是本地文件时点分享 | 「分享失败：这个列表里没有可以分享的曲目（本地文件对方播不了）」——`createShare` 只收 `source != LOCAL` 的曲目 |
+
+---
+
+## 11. 评论
+
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| 11.1 | 播放页顶栏点评论 | 弹评论 sheet，空态「还没有评论，来说第一句」 |
+| 11.2 | 发一条 | 提示「已发布」，列表顶部出现，昵称是设备型号（取 `Build.MODEL`） |
+| 11.3 | 连发 4 条 | 前 3 条成功，第 4 条「评论太频繁了，休息一下再发」（60 秒 3 条） |
+| 11.4 | 点赞一条评论 | 立即 +1（乐观更新），再点取消；**重复点赞幂等**，不会 500 |
+| 11.5 | 删自己的评论 | 确认后消失 |
+| 11.6 | 删别人的评论 | 「只能删除自己的评论」（`own=false` 时不显示删除入口） |
+| 11.7 | 播《晴天》和《晴天 (Live)》 | **两条独立评论流**，总数各自算 |
+| 11.8 | 后端关闭时打开评论 | 明确失败提示，不显示空列表假装没评论 |
+
+> 评论按 `songKey`（归一化「歌名\|主歌手」）归属，不按平台 `track_id` —— 同一首歌在
+> 网易云和酷狗共享评论区。归一化只在后端 `MusicCommentService.songKey` 做一处。
+
+---
+
+## 12. 离线降级（关掉后端再走一遍）
+
+关后端：`taskkill` 掉 8080 上的 java，或直接停 `start-all.sh` 起的进程。**不要只关 adb reverse**。
+
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| 12.1 | 等 45 秒内（在线 TTL）后点搜索 | 顶部出离线提示，**不卡 15 秒** |
+| 12.2 | 推荐页 | 走 `LocalRecommendEngine`，只从本机曲库 + 收藏出歌 |
+| 12.3 | 本地页 | 完全正常（不依赖后端） |
+| 12.4 | 点红心 | 本机立即生效，**不弹「同步失败」** |
+| 12.5 | 云端热歌 | 空列表，不报错 |
+| 12.6 | 分享码 / 评论 | 明确失败文案 |
+| 12.7 | 音源管理 | 正常渲染本机配置 |
+| 12.8 | 重新起后端 | 15~45 秒内自动恢复在线（离线 TTL 15s 探一次），**不需要杀 App** |
+
+---
+
+## 13. 后台数据对账
+
+```sql
+-- 云端曲库（应为 10 首，cover 指向 /profile/music/cover/0X.jpg）
+select track_id, title, artist, cover from biz_music_track limit 20;
+
+-- 我喜欢（按 deviceId 归属）
+select device_id, count(*) from biz_music_user_like group by device_id;
+
+-- 分享码（30 天有效，payload_json 是可解析的曲目数组）
+select code, title, track_count, create_time, expire_time
+from biz_music_share order by create_time desc limit 5;
+
+-- 评论与点赞
+select song_key, count(*) from biz_music_comment group by song_key;
+select comment_id, count(*) from biz_music_comment_like group by comment_id;
+```
+
+**检查点**：分享码 `track_count` 与 `payload_json` 数组长度一致；同一 `song_key` 的
+评论数与 App 里显示的总数一致；`biz_music_comment_like` 里没有重复 `(comment_id, device_id)`。
+
+---
+
+## 14. 当前未验证项（做过但没证据，别打勾）
+
+| 项 | 为什么没验 | 怎么补 |
+| --- | --- | --- |
+| 取色背景在 API 24~30 的观感 | 只在 API 37 模拟器上跑过 | 开一个 API 30 模拟器，看背景是否退化成纯色 |
+| `render()` 不再每 350ms 调用 | 没做性能实测 | Studio Profiler 看 `PlayerFragment.render` 调用频率 |
+| 杀进程后续播（T9） | 模拟器在线曲目 ERROR + 队列无本地歌，恢复后为空 | 真机装包 → 播本地歌 → `adb shell am force-stop` → 从通知栏/蓝牙耳机按播放 |
+| 评论弹层的打开/发表/点赞 | 11-18 那轮 USB 断连 | 现在跑第 11 步 |
+| 分享码导入的 UI 实操 | 同上 | 现在跑第 10 步 |
+| release 包全链路 | 只冒烟了启动/本地曲库/本地播放/设置面板 | 装 release 包，把第 2~9 步全跑一遍 |
+| 音频缓存跨会话 | 设计上就不跨（构造时删目录） | 不是 bug，不用验 |
+| 真机安装 | `10AF3K2JLY004Q5` 报 `INSTALL_FAILED_ABORTED: User rejected permissions` | 手机上手动允许安装 |
+
+---
+
+## 15. 明确不做 / 演示期妥协（不是 bug）
+
+| 项 | 说明 |
+| --- | --- |
+| 酷我音源 | `anti.s` 返回「请下载酷我 App」提示音，全链路停用；后端代码保留，客户端三处入口判死 |
+| 咪咕音源 | 取址接口要客户端签名（`sign/signature`），成本高且易失效 |
+| 汽水音乐 / 虾米 / 百度音乐 | 无公开接口 / 已停服 |
+| 逐字（卡拉 OK）歌词 | 后端只给 LRC，没有 QRC/YRC 时间轴 |
+| 在线结果连续播放 | 点一首播一首，单曲入队；换源会改 `source/id`，整页结果不能直接当队列 |
+| 音频流代理 | 目前直连 CDN；若某天加了 Referer 校验需在后端加白名单代理 |
+| 多端同步收藏 | App 无登录体系，`deviceId` 即身份；换机后后端口味档案断裂（本机收藏存了完整曲目可自还原） |
+| 后台管理界面 | `admin/` 只有若依自带的系统管理，云端曲库 / 音源 / 评论只能改库 |
